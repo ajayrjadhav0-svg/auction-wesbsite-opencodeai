@@ -4,12 +4,14 @@ import {
   ChevronLeft,
   ChevronRight,
   Maximize2,
+  History,
 } from 'lucide-react';
 import { useAuction } from '../context/AuctionContext';
 import {
   formatPoints,
   getRoleBadgeStyle,
   getStatusBadgeStyle,
+  formatTransactionTime,
 } from '../utils/formatters';
 import { getDefaultAvatarForRole } from '../data/presetAvatars';
 
@@ -21,6 +23,7 @@ export const LiveAuctionView: React.FC = () => {
     navigatePlayer,
     getViewerShareUrl,
   } = useAuction();
+  const [localViewerPlayerId, setLocalViewerPlayerId] = React.useState<number | null>(null);
 
   // Open the dedicated fullscreen stage — it auto-scales to fit whatever
   // screen is showing it (mobile, laptop, or big projector).
@@ -34,21 +37,31 @@ export const LiveAuctionView: React.FC = () => {
     }
   };
 
-  // Support keyboard arrow navigation (Left / Right keys or projector clickers)
+  // Keyboard arrow navigation.
+  // Admin: changes shared live player. Viewer: local-only preview (does not affect others).
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const dir = e.key === 'ArrowLeft' ? 'prev' : 'next';
+      if (role === 'admin') {
+        navigatePlayer(dir);
         return;
       }
-      if (e.key === 'ArrowLeft') {
-        navigatePlayer('prev');
-      } else if (e.key === 'ArrowRight') {
-        navigatePlayer('next');
-      }
+      const players = state?.players || [];
+      if (!players.length) return;
+      setLocalViewerPlayerId((prev) => {
+        const liveId = state?.bidding?.currentPlayerId;
+        const currentId = prev ?? liveId;
+        const idx = players.findIndex((p) => p.id === currentId);
+        const safe = idx >= 0 ? idx : 0;
+        const nextIdx = dir === 'next' ? (safe < players.length - 1 ? safe + 1 : 0) : (safe > 0 ? safe - 1 : players.length - 1);
+        return players[nextIdx]?.id ?? prev ?? null;
+      });
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [navigatePlayer]);
+  }, [navigatePlayer, role, state?.bidding?.currentPlayerId, state?.players]);
 
   if (!state) {
     return <div className="p-8 text-slate-400">Loading live auction console...</div>;
@@ -56,9 +69,29 @@ export const LiveAuctionView: React.FC = () => {
 
   const { players, teams, bidding } = state;
 
-  // Active player on the hammer
+  // Admin controls the shared live player. Viewers can browse locally on this device only.
+  const livePlayerId = bidding.currentPlayerId;
+  const displayedPlayerId = role === 'admin' ? livePlayerId : (localViewerPlayerId ?? livePlayerId);
+
+  const moveLocalPlayer = (direction: 'next' | 'prev') => {
+    if (!players.length) return;
+    const currentIndex = players.findIndex((p) => p.id === displayedPlayerId);
+    const safeIndex = currentIndex >= 0 ? currentIndex : 0;
+    const nextIndex =
+      direction === 'next'
+        ? (safeIndex < players.length - 1 ? safeIndex + 1 : 0)
+        : (safeIndex > 0 ? safeIndex - 1 : players.length - 1);
+    const next = players[nextIndex];
+    if (next) setLocalViewerPlayerId(next.id);
+  };
+
+  const isViewingLive = displayedPlayerId === livePlayerId;
+
+  // Active player on the hammer / local preview
   const currentPlayer =
-    players.find((p) => p.id === bidding.currentPlayerId) || players[0] || {
+    players.find((p) => p.id === displayedPlayerId) ||
+    players.find((p) => p.id === livePlayerId) ||
+    players[0] || {
       id: 1,
       code: 'P001',
       name: 'READY FOR AUCTION',
@@ -72,6 +105,7 @@ export const LiveAuctionView: React.FC = () => {
   const roleStyle = getRoleBadgeStyle(currentPlayer.role);
   const statusStyle = getStatusBadgeStyle(currentPlayer.status);
   const soldTeam = teams.find((t) => t.id === currentPlayer.soldToTeamId) || null;
+  const recentSales = (state.transactions || []).slice(0, 8);
 
   return (
     <div className="pb-4 max-w-xl md:max-w-2xl xl:max-w-3xl 2xl:max-w-4xl mx-auto w-full">
@@ -83,8 +117,8 @@ export const LiveAuctionView: React.FC = () => {
             <div className="flex items-center gap-2">
               <button
                 id="btn-prev-player-card"
-                onClick={() => navigatePlayer('prev')}
-                title="Previous Player (or use Left Arrow key)"
+                onClick={() => (role === 'admin' ? navigatePlayer('prev') : moveLocalPlayer('prev'))}
+                title={role === 'admin' ? 'Previous Player (or use Left Arrow key)' : 'Previous player (only on your device)'}
                 aria-label="Previous Player"
                 className="p-1 rounded-lg bg-white/10 hover:bg-white/25 text-slate-200 hover:text-white transition-all active:scale-95"
               >
@@ -101,13 +135,23 @@ export const LiveAuctionView: React.FC = () => {
 
               <button
                 id="btn-next-player-card"
-                onClick={() => navigatePlayer('next')}
-                title="Next Player (or use Right Arrow key)"
+                onClick={() => (role === 'admin' ? navigatePlayer('next') : moveLocalPlayer('next'))}
+                title={role === 'admin' ? 'Next Player (or use Right Arrow key)' : 'Next player (only on your device)'}
                 aria-label="Next Player"
                 className="p-1 rounded-lg bg-white/10 hover:bg-white/25 text-slate-200 hover:text-white transition-all active:scale-95"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
+
+              {role !== 'admin' && !isViewingLive && (
+                <button
+                  onClick={() => setLocalViewerPlayerId(null)}
+                  className="ml-1 px-2 py-1 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 text-[10px] font-bold border border-emerald-400/30"
+                  title="Return to the admin's live player"
+                >
+                  LIVE
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-2">
@@ -232,6 +276,39 @@ export const LiveAuctionView: React.FC = () => {
             <span className="font-mono font-black text-indigo-700 text-xs sm:text-sm">{currentPlayer.code}</span>
           </div>
         </div>
+      </div>
+
+      {/* Recent Sale Log (read-only, live synced) */}
+      <div className="mt-4 rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm">
+        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-indigo-600" />
+            <h3 className="font-['Outfit'] font-black text-sm text-slate-900 tracking-tight">RECENT SALE LOG</h3>
+          </div>
+          <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">{recentSales.length} shown</span>
+        </div>
+
+        {recentSales.length === 0 ? (
+          <div className="px-4 py-6 text-center text-xs text-slate-400">No sales yet. Sold players will appear here.</div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {recentSales.map((tx) => {
+              const team = teams.find((t) => t.id === tx.teamId);
+              const price = tx.soldPrice ?? (tx as any).points ?? (tx as any).amount ?? 0;
+              return (
+                <div key={tx.id} className="px-4 py-2.5 flex items-center gap-3 text-xs">
+                  <span className="font-mono text-[10px] text-slate-400 w-16 shrink-0">{formatTransactionTime(tx.timestamp)}</span>
+                  <span className="font-['Outfit'] font-bold text-slate-900 min-w-0 truncate flex-1">{tx.playerName}</span>
+                  <span className="hidden sm:inline-flex items-center gap-1.5 min-w-0 max-w-[38%]">
+                    <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: team?.color || '#64748b' }} />
+                    <span className="text-slate-600 font-semibold truncate">{tx.teamName}</span>
+                  </span>
+                  <span className="font-mono font-black text-emerald-700 shrink-0">{formatPoints(price)} pts</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

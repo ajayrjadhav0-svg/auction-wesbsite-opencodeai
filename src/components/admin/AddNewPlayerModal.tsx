@@ -118,7 +118,7 @@ export const AddNewPlayerModal: React.FC<AddNewPlayerModalProps> = ({
             <input
               type="text"
               value={name}
-              onChange={(e) => setName(e.target.value)}
+              onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z\s]/g, ''))}
               placeholder="e.g. VIRAT KOHLI or ROHIT SHARMA"
               className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 font-['Outfit'] font-bold text-sm focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none uppercase"
               required
@@ -149,7 +149,7 @@ export const AddNewPlayerModal: React.FC<AddNewPlayerModalProps> = ({
               <input
                 type="text"
                 value={village}
-                onChange={(e) => setVillage(e.target.value.toUpperCase())}
+                onChange={(e) => setVillage(e.target.value.toUpperCase().replace(/[^A-Z\s]/g, ''))}
                 placeholder="e.g. PIMPLI"
                 className="w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 font-medium text-xs focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none uppercase"
               />

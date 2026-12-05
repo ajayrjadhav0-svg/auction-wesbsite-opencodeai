@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+﻿import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   FullAuctionState,
   Player,
@@ -160,7 +160,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, []);
 
   // Initialize role from localStorage only. URL ?role=admin is ignored on
-  // page load — shared links must always open as spectator view. Admin
+  // page load â€” shared links must always open as spectator view. Admin
   // state lives in localStorage (set after successful TOTP verification).
   useEffect(() => {
     try {
@@ -181,7 +181,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setRoleState(newRole);
     try {
       localStorage.setItem(ROLE_STORAGE_KEY, newRole);
-      // Do NOT write role=admin into the URL — shared links must always open
+      // Do NOT write role=admin into the URL â€” shared links must always open
       // as spectator view. Admin state lives only in localStorage.
       const url = new URL(window.location.href);
       url.searchParams.set('role', 'viewer');
@@ -195,7 +195,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const getViewerShareUrl = () => {
     try {
       const url = new URL(window.location.href);
-      // Always force spectator/viewer role on shared links — never admin.
+      // Always force spectator/viewer role on shared links â€” never admin.
       url.searchParams.set('role', 'viewer');
       url.searchParams.delete('view');
       return url.toString();
@@ -226,9 +226,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
    */
   const requestAdminOtp = async (password: string, bypassCode?: string): Promise<AdminOtpStartResult> => {
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await adminApiFetch('/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ password, bypassCode }),
       });
       const data = await res.json();
@@ -236,7 +236,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return data as AdminOtpStartResult;
       }
     } catch {
-      // Server unreachable — fall through to local dev verification.
+      // Server unreachable â€” fall through to local dev verification.
     }
 
     // Local dev fallback (no Node server available).
@@ -252,16 +252,16 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       email: 'local device (server offline)',
       delivered: false,
       devCode,
-      message: 'Server offline — using local dev verification. Use the on-screen code.',
+      message: 'Server offline â€” using local dev verification. Use the on-screen code.',
     };
   };
 
   /** Step 2 of admin two-step verification: check the emailed one-time code. */
   const verifyAdminOtp = async (challengeId: string, code: string): Promise<AdminOtpVerifyResult> => {
     try {
-      const res = await fetch('/api/auth/verify', {
+      const res = await adminApiFetch('/api/auth/verify', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ challengeId, code }),
       });
       const data = await res.json();
@@ -275,7 +275,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ok: data.ok, message: data.message };
       }
     } catch {
-      // Server unreachable — fall through to local dev verification.
+      // Server unreachable â€” fall through to local dev verification.
     }
 
     const expected = localChallengesRef.current.get(challengeId);
@@ -300,9 +300,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const token = localStorage.getItem(ADMIN_TOKEN_KEY) || '';
       localStorage.removeItem(ADMIN_TOKEN_KEY);
       if (token) {
-        fetch('/api/auth/logout', {
+        adminApiFetch('/api/auth/logout', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: adminAuthHeaders(),
           body: JSON.stringify({ token }),
         }).catch(() => {});
       }
@@ -317,6 +317,52 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const clearNotification = () => setNotification(null);
+
+  const adminAuthHeaders = (extra: Record<string, string> = {}): Record<string, string> => {
+    const token = (() => {
+      try {
+        return localStorage.getItem(ADMIN_TOKEN_KEY) || '';
+      } catch {
+        return '';
+      }
+    })();
+    return {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...extra,
+    };
+  };
+
+  const requireAdmin = (action: string = 'perform this action'): boolean => {
+    if (role === 'admin') return true;
+    showNotification('warning', `Only the admin can ${action}.`);
+    return false;
+  };
+
+  const handleAdminSessionExpired = () => {
+    try {
+      localStorage.removeItem(ADMIN_TOKEN_KEY);
+      localStorage.setItem(ROLE_STORAGE_KEY, 'viewer');
+    } catch {}
+    setRoleState((prev) => {
+      if (prev === 'admin') {
+        showNotification('warning', 'Admin session expired. Please sign in again.');
+      }
+      return 'viewer';
+    });
+  };
+
+  const adminApiFetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+    const res = await fetch(input, init);
+    if (res.status === 401 || res.status === 403) {
+      const url = typeof input === 'string' ? input : String(input);
+      const isAuthFlow = url.includes('/api/auth/login') || url.includes('/api/auth/verify') || url.includes('/api/auth/logout');
+      if (!isAuthFlow) {
+        handleAdminSessionExpired();
+      }
+    }
+    return res;
+  };
 
   const showNotification = (type: 'success' | 'error' | 'warning', message: string) => {
     setNotification({ type, message });
@@ -360,7 +406,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const fetchState = useCallback(async () => {
     try {
-      const res = await fetch('/api/state');
+      const res = await adminApiFetch('/api/state');
       if (res.ok) {
         const data: FullAuctionState = await res.json();
         if (data && Array.isArray(data.teams) && Array.isArray(data.players)) {
@@ -374,7 +420,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // try loading public/myauctionkpl.json if localStorage was empty
       if (!localStorage.getItem(LOCAL_STORAGE_KEY)) {
         try {
-          const staticRes = await fetch('/myauctionkpl.json');
+          const staticRes = await adminApiFetch('/myauctionkpl.json');
           if (staticRes.ok) {
             const staticData = await staticRes.json();
             if (staticData && Array.isArray(staticData.teams) && Array.isArray(staticData.players)) {
@@ -402,50 +448,65 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [updateStateAndPersist]);
 
   // Real-time synchronization polling every 2.5 seconds.
-  // Pauses when the browser tab is hidden to reduce server load for
-  // background viewers, and resumes (with an immediate fetch) when visible.
+  // Pauses when the browser tab is hidden/frozen/backgrounded to reduce server load
+  // for viewers who are not watching, and resumes (with an immediate fetch) when visible.
   useEffect(() => {
-    const intervalRef = { current: 0 };
-
-    const startPolling = () => {
-      fetchState();
-      intervalRef.current = window.setInterval(fetchState, 2500);
-    };
+    let intervalId: number | null = null;
 
     const stopPolling = () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = 0;
+      if (intervalId !== null) {
+        window.clearInterval(intervalId);
+        intervalId = null;
       }
     };
 
-    startPolling();
+    const startPolling = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (intervalId !== null) return; // already running
+      void fetchState();
+      intervalId = window.setInterval(() => {
+        if (document.visibilityState !== 'visible') {
+          stopPolling();
+          return;
+        }
+        void fetchState();
+      }, 2500);
+    };
 
-    const onVisibilityChange = () => {
-      if (document.hidden) {
-        stopPolling();
-      } else {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
         startPolling();
+      } else {
+        stopPolling();
       }
     };
 
-    document.addEventListener('visibilitychange', onVisibilityChange);
+    handleVisibility();
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('pageshow', handleVisibility);
+    window.addEventListener('pagehide', stopPolling);
+    window.addEventListener('focus', handleVisibility);
+
     return () => {
       stopPolling();
-      document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('pageshow', handleVisibility);
+      window.removeEventListener('pagehide', stopPolling);
+      window.removeEventListener('focus', handleVisibility);
     };
   }, [fetchState]);
 
   const placeBid = async (playerId: number, teamId: string | null, amount: number) => {
+    if (!requireAdmin('place bids')) return;
     // Client-side immediate update
     const nextState = clientPlaceBid(stateRef.current, playerId, teamId, amount);
     updateStateAndPersist(nextState);
 
     // Try server update if available
     try {
-      const res = await fetch('/api/auction/bid', {
+      const res = await adminApiFetch('/api/auction/bid', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ playerId, teamId, amount }),
       });
       if (res.ok) {
@@ -460,10 +521,11 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const validateSale = async (playerId: number, teamId: string, price: number) => {
+    if (role !== 'admin') return { valid: false, error: 'Admin access required.' };
     try {
-      const res = await fetch('/api/auction/validate', {
+      const res = await adminApiFetch('/api/auction/validate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ playerId, teamId, price }),
       });
       if (res.ok) {
@@ -508,6 +570,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     price: number,
     adminOverride: boolean = false
   ): Promise<boolean> => {
+    if (!requireAdmin('sell players')) return false;
     // Client-side auction transaction execution
     const clientResult = clientSellPlayer(stateRef.current, playerId, teamId, price);
     if (!clientResult.success) {
@@ -520,9 +583,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     // Sync to backend if available
     try {
-      const res = await fetch('/api/auction/sell', {
+      const res = await adminApiFetch('/api/auction/sell', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ playerId, teamId, price, adminOverride }),
       });
       if (res.ok) {
@@ -540,6 +603,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const markUnsold = async (playerId: number): Promise<boolean> => {
+    if (!requireAdmin('mark players unsold')) return false;
     const result = clientMarkUnsold(stateRef.current, playerId);
     if (result.success) {
       updateStateAndPersist(result.state);
@@ -547,9 +611,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     try {
-      await fetch('/api/auction/unsold', {
+      await adminApiFetch('/api/auction/unsold', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ playerId }),
       });
     } catch {}
@@ -558,6 +622,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const reopenPlayer = async (playerId: number): Promise<boolean> => {
+    if (!requireAdmin('reopen players')) return false;
     const result = clientReopenPlayer(stateRef.current, playerId);
     if (result.success) {
       updateStateAndPersist(result.state);
@@ -565,9 +630,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     try {
-      await fetch('/api/auction/reopen', {
+      await adminApiFetch('/api/auction/reopen', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ playerId }),
       });
     } catch {}
@@ -576,26 +641,36 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const navigatePlayer = async (direction?: 'next' | 'prev', playerId?: number) => {
+    // Only admins can change the player on the live auction stage/arena.
+    // Viewers receive the current player via state sync.
+    if (role !== 'admin') return;
+
     const nextState = clientNavigatePlayer(stateRef.current, direction, playerId);
     updateStateAndPersist(nextState);
 
     try {
-      await fetch('/api/auction/navigate', {
+      await adminApiFetch('/api/auction/navigate', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ direction, playerId }),
       });
     } catch {}
   };
 
   const selectAuctionPlayer = async (playerId: number): Promise<boolean> => {
+    // Only admins can change the player on the live auction stage/arena.
+    if (role !== 'admin') {
+      showNotification('warning', 'Only the admin can change the auction player.');
+      return false;
+    }
+
     const nextState = clientNavigatePlayer(stateRef.current, undefined, playerId);
     updateStateAndPersist(nextState);
 
     try {
-      await fetch('/api/auction/select-player', {
+      await adminApiFetch('/api/auction/select-player', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ playerId }),
       });
     } catch {}
@@ -605,6 +680,8 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const addPlayer = async (playerData: Partial<Player>): Promise<boolean> => {
+    // Public self-registration uses this endpoint; server allows POST /api/players.
+    // Other player mutations remain admin-only.
     const result = clientAddPlayer(stateRef.current, playerData);
     if (result.success) {
       updateStateAndPersist(result.state);
@@ -612,9 +689,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     try {
-      const res = await fetch('/api/players', {
+      const res = await adminApiFetch('/api/players', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify(playerData),
       });
       if (res.ok) {
@@ -629,6 +706,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const updatePlayer = async (id: number, playerData: Partial<Player>): Promise<boolean> => {
+    if (!requireAdmin('edit players')) return false;
     const result = clientUpdatePlayer(stateRef.current, id, playerData);
     if (result.success) {
       updateStateAndPersist(result.state);
@@ -636,9 +714,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     try {
-      const res = await fetch(`/api/players/${id}`, {
+      const res = await adminApiFetch(`/api/players/${id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify(playerData),
       });
       if (res.ok) {
@@ -653,6 +731,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const deletePlayer = async (id: number): Promise<boolean> => {
+    if (!requireAdmin('delete players')) return false;
     const result = clientDeletePlayer(stateRef.current, id);
     if (result.success) {
       updateStateAndPersist(result.state);
@@ -660,21 +739,22 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     try {
-      await fetch(`/api/players/${id}`, { method: 'DELETE' });
+      await adminApiFetch(`/api/players/${id}`, { method: 'DELETE' });
     } catch {}
 
     return true;
   };
 
   const updateSettings = async (settingsUpdates: Partial<TournamentSettings>): Promise<boolean> => {
+    if (!requireAdmin('change settings')) return false;
     const nextState = clientUpdateSettings(stateRef.current, settingsUpdates);
     updateStateAndPersist(nextState);
     showNotification('success', 'Tournament settings updated successfully!');
 
     try {
-      const res = await fetch('/api/settings', {
+      const res = await adminApiFetch('/api/settings', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify(settingsUpdates),
       });
       if (res.ok) {
@@ -691,6 +771,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const addTeam = async (teamData: Partial<Team>): Promise<boolean> => {
+    if (!requireAdmin('add teams')) return false;
     const newId = teamData.name?.toLowerCase().replace(/\s+/g, '-') || `team-${Date.now()}`;
     const newTeam: Team = {
       id: newId,
@@ -724,9 +805,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showNotification('success', `Team ${newTeam.name} created!`);
 
     try {
-      await fetch('/api/teams', {
+      await adminApiFetch('/api/teams', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify(teamData),
       });
     } catch {}
@@ -735,6 +816,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const updateTeam = async (id: string, teamData: Partial<Team>): Promise<boolean> => {
+    if (!requireAdmin('edit teams')) return false;
     const updatedTeams = stateRef.current.teams.map((t) => (t.id === id ? { ...t, ...teamData } : t));
     const { updatedTeams: recalculated, summary } = recalculateAllTeams(updatedTeams, stateRef.current.players, stateRef.current.settings);
 
@@ -747,9 +829,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showNotification('success', 'Team updated successfully!');
 
     try {
-      const res = await fetch(`/api/teams/${id}`, {
+      const res = await adminApiFetch(`/api/teams/${id}`, {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify(teamData),
       });
       if (res.ok) {
@@ -766,6 +848,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const deleteTeam = async (id: string): Promise<boolean> => {
+    if (!requireAdmin('delete teams')) return false;
     const updatedTeams = stateRef.current.teams.filter((t) => t.id !== id);
     const updatedPlayers = stateRef.current.players.map((p) =>
       p.soldToTeamId === id ? { ...p, status: 'AVAILABLE' as const, soldToTeamId: null, soldPrice: 0 } : p
@@ -782,13 +865,14 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showNotification('success', 'Team deleted successfully');
 
     try {
-      await fetch(`/api/teams/${id}`, { method: 'DELETE' });
+      await adminApiFetch(`/api/teams/${id}`, { method: 'DELETE' });
     } catch {}
 
     return true;
   };
 
   const resetAuction = async (mode: 'official' | 'pre-auction' | 'clear' | 'clear-players') => {
+    if (!requireAdmin('reset the auction')) return;
     if (mode === 'clear-players') {
       await clearAllPlayers();
       return;
@@ -799,15 +883,16 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showNotification('success', `Reset auction to ${mode} mode.`);
 
     try {
-      await fetch('/api/reset', {
+      await adminApiFetch('/api/reset', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ mode }),
       });
     } catch {}
   };
 
   const createNewAuction = async (config: CreateNewAuctionConfig): Promise<boolean> => {
+    if (!requireAdmin('create a new auction')) return false;
     // 1. Compute new atomic state client-side immediately
     suppressSalePopupRef.current = true;
     const nextState = clientCreateNewAuction(stateRef.current, config);
@@ -816,9 +901,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     // 2. Persist to server if available
     try {
-      const res = await fetch('/api/auction/create-new', {
+      const res = await adminApiFetch('/api/auction/create-new', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify(config),
       });
       if (res.ok) {
@@ -835,8 +920,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const clearAllPlayers = async (): Promise<boolean> => {
+    if (!requireAdmin('clear players')) return false;
     try {
-      await fetch('/api/players/clear', { method: 'POST' });
+      await adminApiFetch('/api/players/clear', { method: 'POST', headers: adminAuthHeaders() });
     } catch {}
 
     const updatedTeams = stateRef.current.teams.map((t) => ({
@@ -880,10 +966,11 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const importCSV = async (csvText: string, replaceExisting: boolean = false) => {
+    if (!requireAdmin('import players')) return null;
     try {
-      const res = await fetch('/api/import/csv', {
+      const res = await adminApiFetch('/api/import/csv', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ csvText, replaceExisting }),
       });
       if (res.ok) {
@@ -1042,6 +1129,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     rows: ImportPlayerRow[],
     replaceExisting: boolean = false
   ): Promise<{ count: number; message: string } | null> => {
+    if (!requireAdmin('import players')) return null;
     if (replaceExisting) suppressSalePopupRef.current = true;
     const payload = (rows || [])
       .filter((r) => r && r.name && r.name.trim().length > 0)
@@ -1066,9 +1154,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     // Try the server first (persists to disk + regenerates exports)
     try {
-      const res = await fetch('/api/import/players', {
+      const res = await adminApiFetch('/api/import/players', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ players: payload, replaceExisting }),
       });
       if (res.ok) {
@@ -1081,7 +1169,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       // Fall through to client-side import
     }
 
-    // Client-side fallback — same upsert-by-id semantics as the server:
+    // Client-side fallback â€” same upsert-by-id semantics as the server:
     // an existing player's metadata is updated, auction history preserved.
     const baseList = replaceExisting ? [] : [...stateRef.current.players];
     let runningMaxId = baseList.reduce((max, p) => Math.max(max, p.id || 0), 0);
@@ -1156,10 +1244,11 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const importPlayers = async (playersList: any[]): Promise<number> => {
+    if (!requireAdmin('import players')) return 0;
     try {
-      const res = await fetch('/api/import', {
+      const res = await adminApiFetch('/api/import', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ players: playersList }),
       });
       if (res.ok) {
@@ -1174,10 +1263,11 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const restoreDatabase = async (backupData: any): Promise<boolean> => {
+    if (!requireAdmin('restore the database')) return false;
     try {
-      const res = await fetch('/api/restore/json', {
+      const res = await adminApiFetch('/api/restore/json', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify(backupData),
       });
       if (res.ok) {
@@ -1198,6 +1288,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const saveFileAs = async (fileName: string = 'myauctionkpl'): Promise<{ success: boolean; fileName: string }> => {
+    if (role !== 'admin') { showNotification('warning', 'Only the admin can save/export server files.'); return { success: false, fileName }; }
     const clean = fileName.replace(/[^a-zA-Z0-9_-]/g, '').trim() || 'myauctionkpl';
 
     // Persist to localStorage
@@ -1207,9 +1298,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     // Attempt server save
     try {
-      const res = await fetch('/api/save-file', {
+      const res = await adminApiFetch('/api/save-file', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ fileName: clean }),
       });
       if (res.ok) {
@@ -1240,6 +1331,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const seedDemoPlayersWithPhotos = async (): Promise<boolean> => {
+    if (!requireAdmin('load demo players')) return false;
     const sampleNames = [
       { name: 'VIRAT SHARMA', role: 'Batsman' as const, village: 'DELHI', avatarId: 'jersey-18' },
       { name: 'ROHIT VERMA', role: 'Batsman' as const, village: 'MUMBAI', avatarId: 'batsman-pro' },
@@ -1298,9 +1390,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     showNotification('success', 'Loaded 8 players with photos into the auction pool!');
 
     try {
-      await fetch('/api/import', {
+      await adminApiFetch('/api/import', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: adminAuthHeaders(),
         body: JSON.stringify({ players: demoPlayers }),
       });
     } catch {}
@@ -1364,3 +1456,4 @@ export const useAuction = () => {
   }
   return context;
 };
+

@@ -288,7 +288,7 @@ export const EditPlayerModal: React.FC<EditPlayerModalProps> = ({
                 type="text"
                 required
                 value={name}
-                onChange={(e) => setName(e.target.value.toUpperCase())}
+                onChange={(e) => setName(e.target.value.toUpperCase().replace(/[^A-Z\s]/g, ''))}
                 placeholder="e.g. VIRAT SHARMA"
                 className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-['Outfit'] font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none uppercase"
               />
@@ -350,7 +350,7 @@ export const EditPlayerModal: React.FC<EditPlayerModalProps> = ({
                 <input
                   type="text"
                   value={village}
-                  onChange={(e) => setVillage(e.target.value.toUpperCase())}
+                  onChange={(e) => setVillage(e.target.value.toUpperCase().replace(/[^A-Z\s]/g, ''))}
                   placeholder="e.g. PIMPLI, SHIRUR, SATARA"
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-xs font-bold text-slate-900 focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none uppercase"
                 />

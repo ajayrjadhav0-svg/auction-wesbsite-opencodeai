@@ -84,7 +84,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onSelectNav }) => {
               Official League Branding
             </span>
             <h3 className="font-['Outfit'] font-black text-xl text-slate-900 mt-0.5">
-              {settings.tournamentName}
+              {settings.tournamentName || 'Cricket League Auction'}
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               Official emblem displayed on header, broadcast desk, and player registration portal.
@@ -137,7 +137,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onSelectNav }) => {
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
             <span className="text-[10px] text-slate-500 block font-semibold uppercase">Tournament Title</span>
             <span className="font-['Outfit'] font-bold text-base text-slate-900 mt-1 block">
-              {settings.tournamentName}
+              {settings.tournamentName || 'Cricket League Auction'}
             </span>
           </div>
 

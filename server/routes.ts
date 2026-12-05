@@ -14,6 +14,7 @@ import {
   confirmTotpEnrollment,
   disableTotp,
 } from './totp';
+import { appendAudit, getAuditLog } from './audit';
 
 export const apiRouter = express.Router();
 
@@ -122,6 +123,36 @@ apiRouter.use((req: Request, res: Response, next) => {
   next();
 });
 
+// Only admins may mutate auction state. Viewers are read-only,
+// except public player self-registration.
+const PUBLIC_MUTATION_PATHS = new Set([
+  '/auth/login',
+  '/auth/verify',
+  '/auth/logout',
+]);
+function isPublicMutation(req: Request): boolean {
+  if (PUBLIC_MUTATION_PATHS.has(req.path)) return true;
+  // Public self-registration form: allow creating a player only.
+  if (req.method === 'POST' && req.path === '/players') return true;
+  return false;
+}
+apiRouter.use((req: Request, res: Response, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    return next();
+  }
+  if (isPublicMutation(req)) {
+    return next();
+  }
+  if (!isValidAdminSession(adminSessionToken(req))) {
+    return res.status(403).json({
+      ok: false,
+      error: 'Admin access required. Viewers can only view the auction.',
+      message: 'Admin access required. Viewers can only view the auction.',
+    });
+  }
+  next();
+});
+
 /** Decode a stored data-URI image back into bytes for an <img> endpoint. */
 function sendDataUriImage(res: Response, dataUri: string): void {
   const match = dataUri.match(/^data:(image\/[a-z+]+);base64,([\s\S]+)$/i);
@@ -167,6 +198,15 @@ apiRouter.get('/state', (req: Request, res: Response) => {
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
+});
+
+// GET admin audit log (admin only)
+apiRouter.get('/audit-log', (req: Request, res: Response) => {
+  if (!isValidAdminSession(adminSessionToken(req))) {
+    return res.status(403).json({ ok: false, message: 'Admin access required.' });
+  }
+  const limit = Number(req.query.limit || 200);
+  res.json({ ok: true, entries: getAuditLog(limit) });
 });
 
 /* ------------------------------------------------------------------ *
@@ -295,6 +335,7 @@ apiRouter.get('/teams/:id/squad', (req: Request, res: Response) => {
 // POST add a new team (Admin)
 apiRouter.post('/teams', (req: Request, res: Response) => {
   const result = db.addTeam(req.body);
+  if (result.success) appendAudit('team.add', { name: req.body?.name, id: (result as any)?.team?.id });
   if (!result.success) {
     return res.status(400).json({ error: result.message });
   }
@@ -304,6 +345,7 @@ apiRouter.post('/teams', (req: Request, res: Response) => {
 // PUT update team (Admin)
 apiRouter.put('/teams/:id', (req: Request, res: Response) => {
   const result = db.updateTeam(req.params.id, req.body);
+  if (result.success) appendAudit('team.update', { id: String(req.params.id), name: req.body?.name });
   if (!result.success) {
     return res.status(400).json({ error: result.message });
   }
@@ -313,6 +355,7 @@ apiRouter.put('/teams/:id', (req: Request, res: Response) => {
 // DELETE team (Admin)
 apiRouter.delete('/teams/:id', (req: Request, res: Response) => {
   const result = db.deleteTeam(req.params.id);
+  if (result.success) appendAudit('team.delete', { id: String(req.params.id) });
   if (!result.success) {
     return res.status(400).json({ error: result.message });
   }
@@ -323,6 +366,7 @@ apiRouter.delete('/teams/:id', (req: Request, res: Response) => {
 apiRouter.post('/settings', (req: Request, res: Response) => {
   try {
     const updatedState = db.updateSettings(req.body);
+    appendAudit('settings.update', { keys: Object.keys(req.body || {}) });
     res.json({ message: 'Settings updated successfully', state: updatedState });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
@@ -362,6 +406,7 @@ apiRouter.post('/auction/bid', (req: Request, res: Response) => {
   }
 
   const updatedState = db.updateBidding(Number(playerId), teamId || null, amount);
+  appendAudit('auction.bid', { playerId: Number(playerId), teamId: teamId || null, amount });
   res.json(updatedState);
 });
 
@@ -384,6 +429,7 @@ apiRouter.post('/auction/sell', (req: Request, res: Response) => {
   }
 
   const result = db.sellPlayer(Number(playerId), teamId, price, Boolean(adminOverride));
+  if (result.success) appendAudit('auction.sell', { playerId: Number(playerId), teamId, price, adminOverride: Boolean(adminOverride) });
   if (!result.success) {
     return res.status(400).json({ error: result.message });
   }
@@ -399,6 +445,7 @@ apiRouter.post('/auction/unsold', (req: Request, res: Response) => {
   }
 
   const result = db.markUnsold(Number(playerId));
+  appendAudit('auction.unsold', { playerId: Number(playerId) });
   res.json(result);
 });
 
@@ -410,6 +457,7 @@ apiRouter.post('/auction/reopen', (req: Request, res: Response) => {
   }
 
   const result = db.reopenPlayer(Number(playerId));
+  if (result.success) appendAudit('auction.reopen', { playerId: Number(playerId) });
   if (!result.success) {
     return res.status(400).json({ error: result.message });
   }
@@ -422,12 +470,15 @@ apiRouter.post('/auction/navigate', (req: Request, res: Response) => {
   const { direction, playerId } = req.body;
 
   if (direction === 'next') {
+    appendAudit('auction.navigate', { direction: 'next' });
     return res.json(db.nextPlayer());
   }
   if (direction === 'prev') {
+    appendAudit('auction.navigate', { direction: 'prev' });
     return res.json(db.prevPlayer());
   }
   if (playerId) {
+    appendAudit('auction.navigate', { playerId: Number(playerId) });
     return res.json(db.setCurrentPlayer(Number(playerId)));
   }
 
@@ -441,17 +492,20 @@ apiRouter.post('/auction/select-player', (req: Request, res: Response) => {
     return res.status(400).json({ error: 'playerId is required' });
   }
   const state = db.setCurrentPlayer(Number(playerId));
+  appendAudit('auction.select_player', { playerId: Number(playerId) });
   res.json({ message: `Player #${playerId} selected for auction`, state });
 });
 
 // CRUD for Players
 apiRouter.post('/players', (req: Request, res: Response) => {
   const result = db.addPlayer(req.body);
+  appendAudit('player.add', { name: req.body?.name, id: (result as any)?.player?.id });
   res.json({ ...result, state: db.getState() });
 });
 
 apiRouter.put('/players/:id', (req: Request, res: Response) => {
   const result = db.updatePlayer(Number(req.params.id), req.body);
+  if (result.success) appendAudit('player.update', { id: Number(req.params.id), name: req.body?.name });
   if (!result.success) {
     return res.status(400).json({ error: result.message });
   }
@@ -460,6 +514,7 @@ apiRouter.put('/players/:id', (req: Request, res: Response) => {
 
 apiRouter.delete('/players/:id', (req: Request, res: Response) => {
   const result = db.deletePlayer(Number(req.params.id));
+  if (result.success) appendAudit('player.delete', { id: Number(req.params.id) });
   if (!result.success) {
     return res.status(400).json({ error: result.message });
   }
@@ -469,6 +524,7 @@ apiRouter.delete('/players/:id', (req: Request, res: Response) => {
 // Erase / Clear all players (Admin)
 apiRouter.post('/players/clear', (req: Request, res: Response) => {
   const result = db.clearAllPlayers();
+  appendAudit('players.clear', {});
   res.json(result);
 });
 
@@ -482,10 +538,12 @@ apiRouter.post('/reset', (req: Request, res: Response) => {
   const { mode } = req.body;
   if (mode === 'clear-players') {
     const result = db.clearAllPlayers();
+    appendAudit('players.clear', { via: 'reset' });
     return res.json({ message: 'All players cleared', state: result.state });
   }
   const targetMode = mode === 'clear' ? 'clear' : mode === 'official' ? 'official' : 'pre-auction';
   const newState = db.reset(targetMode as any);
+  appendAudit('auction.reset', { mode: targetMode });
   res.json({ message: `Auction reset to ${targetMode} mode`, state: newState });
 });
 
@@ -493,6 +551,7 @@ apiRouter.post('/reset', (req: Request, res: Response) => {
 apiRouter.post('/auction/create-new', (req: Request, res: Response) => {
   try {
     const newState = db.createNewAuction(req.body);
+    appendAudit('auction.create_new', { tournamentName: req.body?.tournamentName });
     res.json({ message: 'New auction created successfully', state: newState });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

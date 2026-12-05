@@ -718,7 +718,7 @@ class AuctionDatabase {
     const player: Player = {
       id: nextId,
       code: `P${nextId.toString().padStart(3, '0')}`,
-      name: (newPlayerData.name || 'NEW PLAYER').trim().toUpperCase(),
+      name: (newPlayerData.name || 'NEW PLAYER').trim().toUpperCase().replace(/[^A-Z\s]/g, ''),
       role: newPlayerData.role || 'All-Rounder',
       auctionOrder: this.state.players.length + 1,
       status: 'AVAILABLE',
@@ -726,7 +726,7 @@ class AuctionDatabase {
       soldPrice: 0,
       isIcon: false,
       srNo: nextSrNo,
-      village: (newPlayerData.village || '').trim(),
+      village: (newPlayerData.village || '').trim().toUpperCase().replace(/[^A-Z\s]/g, ''),
       photoUrl: photo || undefined,
       photo: photo || undefined,
     };
@@ -741,11 +741,11 @@ class AuctionDatabase {
     const player = this.getPlayer(playerId);
     if (!player) return { success: false, message: 'Player not found' };
 
-    if (updates.name) player.name = updates.name.trim().toUpperCase();
+    if (updates.name) player.name = updates.name.trim().toUpperCase().replace(/[^A-Z\s]/g, '');
     if (updates.role) player.role = updates.role;
     if (typeof updates.auctionOrder === 'number') player.auctionOrder = updates.auctionOrder;
     if (typeof updates.srNo === 'number') player.srNo = updates.srNo;
-    if (updates.village !== undefined) player.village = updates.village.trim();
+    if (updates.village !== undefined) player.village = updates.village.trim().toUpperCase().replace(/[^A-Z\s]/g, '');
     if (updates.status) player.status = updates.status;
     if (updates.photoUrl !== undefined || updates.photo !== undefined) {
       const p = (updates.photoUrl ?? updates.photo ?? '').trim();

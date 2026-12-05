@@ -159,6 +159,22 @@ export const PlayerRegistrationView: React.FC<PlayerRegistrationViewProps> = ({
     };
   }, [name]);
 
+  // Village validation: English capital letters and spaces only
+  const villageValidation = useMemo(() => {
+    const raw = village.trim();
+    if (!raw) {
+      return { isValid: false, message: 'Please enter your village / hometown.' };
+    }
+    const englishOnlyRegex = /^[A-Z\s]+$/;
+    if (!englishOnlyRegex.test(raw)) {
+      return {
+        isValid: false,
+        message: 'Village must ONLY contain English letters (A-Z) and spaces.',
+      };
+    }
+    return { isValid: true, message: 'Valid English letters' };
+  }, [village]);
+
   // Generate self-registration link
   const registrationLink = useMemo(() => {
     try {
@@ -186,9 +202,15 @@ export const PlayerRegistrationView: React.FC<PlayerRegistrationViewProps> = ({
   };
 
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    // Automatically uppercase on typing
-    const upper = e.target.value.toUpperCase();
-    setName(upper);
+    // Automatically uppercase and strip any non-English letters (allows only A-Z and spaces)
+    const englishOnly = e.target.value.toUpperCase().replace(/[^A-Z\s]/g, '');
+    setName(englishOnly);
+  };
+
+  const handleVillageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    // Automatically uppercase and strip any non-English letters (allows only A-Z and spaces)
+    const englishOnly = e.target.value.toUpperCase().replace(/[^A-Z\s]/g, '');
+    setVillage(englishOnly);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -199,8 +221,8 @@ export const PlayerRegistrationView: React.FC<PlayerRegistrationViewProps> = ({
       return;
     }
 
-    if (!village.trim()) {
-      showNotification('error', 'Please enter your village / hometown.');
+    if (!villageValidation.isValid) {
+      showNotification('error', villageValidation.message);
       return;
     }
 
@@ -603,7 +625,7 @@ export const PlayerRegistrationView: React.FC<PlayerRegistrationViewProps> = ({
                 <input
                   type="text"
                   value={village}
-                  onChange={(e) => setVillage(e.target.value.toUpperCase())}
+                  onChange={handleVillageChange}
                   placeholder="e.g. PIMPLI, SHIRUR, WAI, SATARA, KARAD"
                   className="w-full px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 font-['Outfit'] font-bold text-sm focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-hidden uppercase"
                   required

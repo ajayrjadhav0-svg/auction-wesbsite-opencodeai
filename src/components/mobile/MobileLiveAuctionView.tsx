@@ -1,7 +1,7 @@
 import React from 'react';
-import { ChevronLeft, ChevronRight, Maximize2, RotateCcw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Maximize2, RotateCcw, History } from 'lucide-react';
 import { useAuction } from '../../context/AuctionContext';
-import { formatPoints, getRoleBadgeStyle, getStatusBadgeStyle } from '../../utils/formatters';
+import { formatPoints, getRoleBadgeStyle, getStatusBadgeStyle, formatTransactionTime } from '../../utils/formatters';
 
 const FALLBACK_PLAYER = {
   id: 0,
@@ -19,10 +19,23 @@ const FALLBACK_PLAYER = {
  */
 export const MobileLiveAuctionView: React.FC = () => {
   const { state, role, navigatePlayer, reopenPlayer, getViewerShareUrl } = useAuction();
+  const [localViewerPlayerId, setLocalViewerPlayerId] = React.useState<number | null>(null);
 
   const bidding = state?.bidding;
-  const currentPlayer =
-    state?.players?.find((p) => p.id === bidding?.currentPlayerId) || FALLBACK_PLAYER;
+  const players = state?.players || [];
+  const livePlayerId = bidding?.currentPlayerId;
+  const displayedPlayerId = role === 'admin' ? livePlayerId : (localViewerPlayerId ?? livePlayerId);
+  const currentPlayer = players.find((p) => p.id === displayedPlayerId) || players.find((p) => p.id === livePlayerId) || FALLBACK_PLAYER;
+  const isViewingLive = displayedPlayerId === livePlayerId;
+
+  const moveLocalPlayer = (direction: 'next' | 'prev') => {
+    if (!players.length) return;
+    const idx = players.findIndex((p) => p.id === displayedPlayerId);
+    const safe = idx >= 0 ? idx : 0;
+    const nextIdx = direction === 'next' ? (safe < players.length - 1 ? safe + 1 : 0) : (safe > 0 ? safe - 1 : players.length - 1);
+    const next = players[nextIdx];
+    if (next) setLocalViewerPlayerId(next.id);
+  };
 
   const soldTeam = currentPlayer.soldToTeamId
     ? state?.teams?.find((t) => t.id === currentPlayer.soldToTeamId)
@@ -30,6 +43,7 @@ export const MobileLiveAuctionView: React.FC = () => {
 
   const roleStyle = getRoleBadgeStyle(currentPlayer.role);
   const statusStyle = getStatusBadgeStyle(currentPlayer.status);
+  const recentSales = (state?.transactions || []).slice(0, 8);
 
   const openFullscreenStage = () => {
     const base = getViewerShareUrl().split('?')[0];
@@ -43,7 +57,7 @@ export const MobileLiveAuctionView: React.FC = () => {
         {/* Header strip */}
         <div className="flex items-center justify-between px-3 py-2 bg-slate-900 text-white">
           <button
-            onClick={() => navigatePlayer('prev')}
+            onClick={() => (role === 'admin' ? navigatePlayer('prev') : moveLocalPlayer('prev'))}
             id="mobile-btn-prev-player"
             className="flex items-center gap-1 px-3 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 font-bold text-xs min-h-[44px]"
           >
@@ -53,10 +67,15 @@ export const MobileLiveAuctionView: React.FC = () => {
           <div className="text-center min-w-0 px-2">
             <p className="font-['Outfit'] font-black text-sm truncate">{currentPlayer.code}</p>
             <p className="text-[10px] text-slate-400">AUCTION #{currentPlayer.auctionOrder}</p>
+            {role !== 'admin' && !isViewingLive && (
+              <button onClick={() => setLocalViewerPlayerId(null)} className="mt-1 text-[9px] font-bold text-emerald-300 underline">
+                Back to Live
+              </button>
+            )}
           </div>
 
           <button
-            onClick={() => navigatePlayer('next')}
+            onClick={() => (role === 'admin' ? navigatePlayer('next') : moveLocalPlayer('next'))}
             id="mobile-btn-next-player"
             className="flex items-center gap-1 px-3 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 font-bold text-xs min-h-[44px]"
           >
@@ -157,6 +176,36 @@ export const MobileLiveAuctionView: React.FC = () => {
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Token Code</p>
           <p className="font-mono font-bold text-sm text-slate-900 mt-0.5">{currentPlayer.code}</p>
         </div>
+      </div>
+
+      {/* Recent Sale Log (read-only, live synced) */}
+      <div className="rounded-2xl bg-white border border-slate-200 overflow-hidden shadow-sm">
+        <div className="px-3.5 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-indigo-600" />
+            <h3 className="font-['Outfit'] font-black text-sm text-slate-900">RECENT SALE LOG</h3>
+          </div>
+          <span className="text-[10px] font-bold text-slate-500">{recentSales.length}</span>
+        </div>
+        {recentSales.length === 0 ? (
+          <div className="px-4 py-5 text-center text-xs text-slate-400">No sales yet.</div>
+        ) : (
+          <div className="divide-y divide-slate-100">
+            {recentSales.map((tx) => {
+              const team = state?.teams?.find((t) => t.id === tx.teamId);
+              const price = tx.soldPrice ?? (tx as any).points ?? (tx as any).amount ?? 0;
+              return (
+                <div key={tx.id} className="px-3.5 py-2.5 flex items-center gap-2 text-xs">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-['Outfit'] font-bold text-slate-900 truncate">{tx.playerName}</p>
+                    <p className="text-[10px] text-slate-500 truncate">{tx.teamName}</p>
+                  </div>
+                  <span className="font-mono font-black text-emerald-700 shrink-0">{formatPoints(price)}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

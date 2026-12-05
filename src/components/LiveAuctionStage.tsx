@@ -29,22 +29,33 @@ import { getDefaultAvatarForRole } from '../data/presetAvatars';
  */
 export const LiveAuctionStage: React.FC = () => {
   const { state, navigatePlayer, role, getViewerShareUrl } = useAuction();
+  const [localViewerPlayerId, setLocalViewerPlayerId] = React.useState<number | null>(null);
 
-  // Keyboard arrow / presenter-clicker navigation (Left/Right)
+  // Keyboard arrow / presenter-clicker navigation.
+  // Admin: shared live control. Viewer: local-only preview (does not affect others).
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      const dir = e.key === 'ArrowLeft' ? 'prev' : 'next';
+      if (role === 'admin') {
+        navigatePlayer(dir);
         return;
       }
-      if (e.key === 'ArrowLeft') {
-        navigatePlayer('prev');
-      } else if (e.key === 'ArrowRight') {
-        navigatePlayer('next');
-      }
+      const players = state?.players || [];
+      if (!players.length) return;
+      setLocalViewerPlayerId((prev) => {
+        const liveId = state?.bidding?.currentPlayerId;
+        const currentId = prev ?? liveId;
+        const idx = players.findIndex((p) => p.id === currentId);
+        const safe = idx >= 0 ? idx : 0;
+        const nextIdx = dir === 'next' ? (safe < players.length - 1 ? safe + 1 : 0) : (safe > 0 ? safe - 1 : players.length - 1);
+        return players[nextIdx]?.id ?? prev ?? null;
+      });
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [navigatePlayer]);
+  }, [navigatePlayer, role, state?.bidding?.currentPlayerId, state?.players]);
 
   if (!state) {
     return (
@@ -55,9 +66,22 @@ export const LiveAuctionStage: React.FC = () => {
   }
 
   const { players, teams, bidding, settings } = state;
+  const livePlayerId = bidding.currentPlayerId;
+  const displayedPlayerId = role === 'admin' ? livePlayerId : (localViewerPlayerId ?? livePlayerId);
+  const isViewingLive = displayedPlayerId === livePlayerId;
+  const moveLocalPlayer = (direction: 'next' | 'prev') => {
+    if (!players.length) return;
+    const idx = players.findIndex((p) => p.id === displayedPlayerId);
+    const safe = idx >= 0 ? idx : 0;
+    const nextIdx = direction === 'next' ? (safe < players.length - 1 ? safe + 1 : 0) : (safe > 0 ? safe - 1 : players.length - 1);
+    const next = players[nextIdx];
+    if (next) setLocalViewerPlayerId(next.id);
+  };
 
   const currentPlayer =
-    players.find((p) => p.id === bidding.currentPlayerId) || players[0] || {
+    players.find((p) => p.id === displayedPlayerId) ||
+    players.find((p) => p.id === livePlayerId) ||
+    players[0] || {
       id: 1,
       code: 'P001',
       name: 'READY FOR AUCTION',
@@ -223,8 +247,8 @@ export const LiveAuctionStage: React.FC = () => {
 
       {/* ── FLOATING PREV / NEXT (works with presenter clickers) ─── */}
       <button
-        onClick={() => navigatePlayer('prev')}
-        title="Previous player (Left Arrow)"
+        onClick={() => (role === 'admin' ? navigatePlayer('prev') : moveLocalPlayer('prev'))}
+        title={role === 'admin' ? 'Previous player (Left Arrow)' : 'Previous player (only on your device)'}
         aria-label="Previous player"
         className="absolute left-[1.5vw] top-1/2 -translate-y-1/2 z-20 p-[1.6vmin] rounded-2xl bg-white/10 hover:bg-white/20 border border-white/15 text-white backdrop-blur-sm transition-all active:scale-90"
         style={{ minWidth: 40, minHeight: 40 }}
@@ -232,8 +256,8 @@ export const LiveAuctionStage: React.FC = () => {
         <ChevronLeft className="w-[4vmin] min-w-[20px]" />
       </button>
       <button
-        onClick={() => navigatePlayer('next')}
-        title="Next player (Right Arrow)"
+        onClick={() => (role === 'admin' ? navigatePlayer('next') : moveLocalPlayer('next'))}
+        title={role === 'admin' ? 'Next player (Right Arrow)' : 'Next player (only on your device)'}
         aria-label="Next player"
         className="absolute right-[1.5vw] top-1/2 -translate-y-1/2 z-20 p-[1.6vmin] rounded-2xl bg-white/10 hover:bg-white/20 border border-white/15 text-white backdrop-blur-sm transition-all active:scale-90"
         style={{ minWidth: 40, minHeight: 40 }}
@@ -243,9 +267,20 @@ export const LiveAuctionStage: React.FC = () => {
 
       {/* ── BOTTOM STRIP ─────────────────────────────────────────── */}
       <footer className="relative z-10 flex items-center justify-between gap-3 px-[2vw] py-[1.2vh] border-t border-white/10 bg-slate-950/60 backdrop-blur-md">
-        <span className="text-[clamp(0.5rem,1.3vmin,0.95rem)] text-slate-500 font-semibold tracking-wide truncate">
-          ← / → keys or clicker to change player · {role === 'admin' ? 'Admin console active' : 'Viewers only'}
-        </span>
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="text-[clamp(0.5rem,1.3vmin,0.95rem)] text-slate-500 font-semibold tracking-wide truncate">
+            {role === 'admin'
+              ? '← / → keys or clicker to change player · Admin console active'
+              : isViewingLive
+              ? 'Live view synced with admin · Prev/Next is local to your device'
+              : 'Browsing locally on your device · Admin live view is unchanged'}
+          </span>
+          {role !== 'admin' && !isViewingLive && (
+            <button onClick={() => setLocalViewerPlayerId(null)} className="text-[clamp(0.5rem,1.2vmin,0.9rem)] font-bold text-emerald-300 hover:text-emerald-200">
+              Back to Live
+            </button>
+          )}
+        </div>
         <button
           onClick={() => {
             try {
