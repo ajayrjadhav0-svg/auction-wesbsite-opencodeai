@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Trophy,
   Shield,
@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   Printer,
   ChevronRight,
+  ChevronDown,
   Share2,
 } from 'lucide-react';
 import { useAuction } from '../context/AuctionContext';
@@ -34,6 +35,12 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
   const defaultId = initialTeamId || teams[0]?.id || '';
   const [selectedTeamId, setSelectedTeamId] = useState<string>(defaultId);
 
+  useEffect(() => {
+    if (initialTeamId) {
+      setSelectedTeamId(initialTeamId);
+    }
+  }, [initialTeamId]);
+
   if (!state || teams.length === 0) {
     return <div className="p-8 text-slate-400">Loading team squads...</div>;
   }
@@ -57,38 +64,44 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
         onClose={() => setIsExportOpen(false)}
       />
 
-      {/* Team Tabs Selector */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-thin">
-        {teams.map((team) => {
-          const isSelected = team.id === currentTeam.id;
-          return (
-            <button
-              key={team.id}
-              id={`tab-squad-${team.id}`}
-              onClick={() => setSelectedTeamId(team.id)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-['Outfit'] font-bold shrink-0 flex items-center gap-2 transition-all ${
-                isSelected
-                  ? 'bg-slate-900 text-white shadow-sm'
-                  : 'bg-white text-slate-700 hover:bg-slate-100 border border-slate-200 shadow-2xs'
-              }`}
+      {/* Team Dropdown Selector */}
+      <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <Users className="w-4 h-4 text-indigo-600 shrink-0" />
+          <div>
+            <label
+              htmlFor="select-squad-team"
+              className="block font-['Outfit'] font-black text-xs uppercase tracking-wider text-slate-700"
             >
-              <div
-                className="w-4 h-4 rounded text-[9px] font-black flex items-center justify-center shrink-0 shadow-2xs"
-                style={{ backgroundColor: team.badgeBg || team.color, color: team.badgeText || '#ffffff' }}
-              >
-                {team.shortCode}
-              </div>
-              <span>{team.name}</span>
-              <span
-                className={`text-[10px] px-1.5 py-0.2 rounded font-mono ${
-                  isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
-                }`}
-              >
-                {team.totalPlayers}/{settings.maxSquadSize}
-              </span>
-            </button>
-          );
-        })}
+              Select Team Squad
+            </label>
+            <span className="text-[11px] text-slate-500">
+              Choose a franchise ({teams.length} teams) to view roster &amp; remaining purse
+            </span>
+          </div>
+        </div>
+
+        <div className="relative flex items-center w-full sm:w-80">
+          <div
+            className="w-7 h-7 rounded-lg text-[10px] font-black flex items-center justify-center shrink-0 absolute left-2.5 pointer-events-none shadow-2xs"
+            style={{ backgroundColor: currentTeam.badgeBg || currentTeam.color, color: currentTeam.badgeText || '#ffffff' }}
+          >
+            {currentTeam.shortCode}
+          </div>
+          <select
+            id="select-squad-team"
+            value={currentTeam.id}
+            onChange={(e) => setSelectedTeamId(e.target.value)}
+            className="w-full pl-11 pr-9 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 font-['Outfit'] font-bold text-sm appearance-none cursor-pointer focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-hidden transition-all"
+          >
+            {teams.map((team) => (
+              <option key={team.id} value={team.id}>
+                {team.name} ({team.shortCode}) — {team.totalPlayers}/{settings.maxSquadSize} Players
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3 pointer-events-none" />
+        </div>
       </div>
 
       {/* Selected Team Header Card */}
@@ -210,6 +223,7 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
                             <img
                               src={player.photoUrl || player.photo}
                               alt=""
+                              referrerPolicy="no-referrer"
                               className="w-7 h-7 rounded-lg object-cover border border-slate-200 shrink-0"
                             />
                           ) : (

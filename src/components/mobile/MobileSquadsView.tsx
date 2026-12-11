@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { RotateCcw, ChevronDown } from 'lucide-react';
 import { useAuction } from '../../context/AuctionContext';
 import { formatPoints } from '../../utils/formatters';
 import { PlayerAvatar } from '../PlayerAvatar';
@@ -8,7 +8,7 @@ interface MobileSquadsViewProps {
   initialTeamId?: string;
 }
 
-/** Mobile squad roster — team chips to switch, then a simple roster list. */
+/** Mobile squad roster — dropdown selector to pick a team, then a simple roster list. */
 export const MobileSquadsView: React.FC<MobileSquadsViewProps> = ({ initialTeamId }) => {
   const { state, role, reopenPlayer } = useAuction();
   const teams = state?.teams || [];
@@ -16,6 +16,13 @@ export const MobileSquadsView: React.FC<MobileSquadsViewProps> = ({ initialTeamI
   const maxSquad = state?.settings?.maxSquadSize ?? 15;
 
   const [selectedId, setSelectedId] = useState<string>(initialTeamId || teams[0]?.id || '');
+
+  useEffect(() => {
+    if (initialTeamId) {
+      setSelectedId(initialTeamId);
+    }
+  }, [initialTeamId]);
+
   const team = teams.find((t) => t.id === selectedId) || teams[0];
 
   if (!team) {
@@ -26,25 +33,35 @@ export const MobileSquadsView: React.FC<MobileSquadsViewProps> = ({ initialTeamI
 
   return (
     <div className="space-y-3">
-      {/* Team chips */}
-      <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-1 px-1 pb-1">
-        {teams.map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setSelectedId(t.id)}
-            className={`shrink-0 flex items-center gap-2 px-3 py-2 rounded-2xl border text-xs font-bold transition-colors min-h-[44px] ${
-              t.id === team.id ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-600 border-slate-200'
-            }`}
+      {/* Team dropdown selector */}
+      <div className="p-3 rounded-2xl bg-white border border-slate-200 space-y-1.5">
+        <label
+          htmlFor="mobile-squad-team-select"
+          className="block text-[10px] font-black text-slate-400 uppercase tracking-wider px-0.5"
+        >
+          Select Team ({teams.length})
+        </label>
+        <div className="relative flex items-center">
+          <span
+            className="w-8 h-8 rounded-xl flex items-center justify-center text-[11px] font-black shrink-0 absolute left-2 pointer-events-none"
+            style={{ backgroundColor: team.badgeBg || team.color, color: team.badgeText || '#fff' }}
           >
-            <span
-              className="w-7 h-7 rounded-lg flex items-center justify-center text-[10px] font-black shrink-0"
-              style={{ backgroundColor: t.badgeBg || t.color, color: t.badgeText || '#fff' }}
-            >
-              {t.shortCode}
-            </span>
-            <span className="max-w-[110px] truncate">{t.name}</span>
-          </button>
-        ))}
+            {team.shortCode}
+          </span>
+          <select
+            id="mobile-squad-team-select"
+            value={team.id}
+            onChange={(e) => setSelectedId(e.target.value)}
+            className="w-full min-h-[44px] pl-12 pr-9 py-2 rounded-xl bg-slate-50 border border-slate-200 font-['Outfit'] font-bold text-sm text-slate-900 appearance-none focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+          >
+            {teams.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name} ({t.shortCode}) — {t.totalPlayers}/{maxSquad}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="w-4 h-4 text-slate-500 absolute right-3 pointer-events-none" />
+        </div>
       </div>
 
       {/* Team budget header */}
