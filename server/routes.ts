@@ -1,4 +1,5 @@
 import express, { Request, Response } from 'express';
+import crypto from 'crypto';
 import { db } from './db';
 import { generateStandaloneAuctionHTML } from './htmlGenerator';
 import {
@@ -153,16 +154,20 @@ apiRouter.use((req: Request, res: Response, next) => {
   next();
 });
 
-/** Decode a stored data-URI image back into bytes for an <img> endpoint. */
-function sendDataUriImage(res: Response, dataUri: string): void {
+/** Decode a stored data-URI image back into bytes for an <img> endpoint with ETag caching. */
+function sendDataUriImage(req: Request, res: Response, dataUri: string): void {
   const match = dataUri.match(/^data:(image\/[a-z+]+);base64,([\s\S]+)$/i);
   if (!match) {
     res.status(404).json({ error: 'No image available' });
     return;
   }
-  // Short cache so admin logo changes are visible quickly (viewers re-fetch
-  // the image separately from /api/state which only carries the /api URL).
-  res.set('Cache-Control', 'public, max-age=30, must-revalidate');
+  const etag = `"img-${crypto.createHash('sha1').update(match[2]).digest('hex').slice(0, 16)}"`;
+  res.set('ETag', etag);
+  res.set('Cache-Control', 'public, max-age=3600, must-revalidate');
+  if (req.headers['if-none-match'] === etag) {
+    res.status(304).end();
+    return;
+  }
   res.type(match[1]);
   res.send(Buffer.from(match[2], 'base64'));
 }
@@ -175,24 +180,30 @@ apiRouter.get('/players/:id/photo', (req: Request, res: Response) => {
     : [];
   for (const candidate of candidates) {
     if ((candidate as string).startsWith(DATA_IMAGE_PREFIX)) {
-      return sendDataUriImage(res, candidate as string);
+      return sendDataUriImage(req, res, candidate as string);
     }
   }
   res.status(404).json({ error: 'No stored image for this player' });
 });
 
-// GET the tournament logo (2-3 MB as a data-URI — served once, then cached)
+// GET the tournament logo (served once, then cached with ETag)
 apiRouter.get('/tournament/logo', (req: Request, res: Response) => {
   const logo = db.getState()?.settings?.tournamentLogo;
   if (typeof logo === 'string' && logo.startsWith(DATA_IMAGE_PREFIX)) {
-    return sendDataUriImage(res, logo);
+    return sendDataUriImage(req, res, logo);
   }
   res.status(404).json({ error: 'No stored logo' });
 });
 
-// GET full synchronized auction state
+// GET full synchronized auction state (returns 304 Not Modified when unchanged)
 apiRouter.get('/state', (req: Request, res: Response) => {
   try {
+    const etag = `"v${db.getStateVersion()}"`;
+    res.set('ETag', etag);
+    res.set('Cache-Control', 'no-cache');
+    if (req.headers['if-none-match'] === etag) {
+      return res.status(304).end();
+    }
     const state = db.getState();
     res.json(state);
   } catch (err: any) {

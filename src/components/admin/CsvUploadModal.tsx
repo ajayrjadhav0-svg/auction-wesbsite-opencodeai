@@ -217,15 +217,25 @@ export const CsvUploadModal: React.FC<CsvUploadModalProps> = ({
     let failedCount = 0;
     let done = 0;
 
+    const adminToken = (() => {
+      try {
+        return localStorage.getItem('cricket_auction_admin_token') || '';
+      } catch {
+        return '';
+      }
+    })();
+
     const BATCH_SIZE = 4;
     for (let i = 0; i < targets.length; i += BATCH_SIZE) {
       const batch = targets.slice(i, i + BATCH_SIZE);
       await Promise.all(
         batch.map(async (row) => {
           try {
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            if (adminToken) headers['Authorization'] = `Bearer ${adminToken}`;
             const res = await fetch('/api/import/fetch-photo', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers,
               body: JSON.stringify({ url: row.photoUrl }),
             });
             const data = await res.json().catch(() => null);

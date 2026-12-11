@@ -1,13 +1,13 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { Search, Users } from 'lucide-react';
 import { useAuction } from '../../context/AuctionContext';
 import { formatPoints, getStatusBadgeStyle } from '../../utils/formatters';
 import { PlayerAvatar } from '../PlayerAvatar';
 
+const MOBILE_PAGE_SIZE = 40;
+
 /**
- * Mobile player pool. Card list rather than the desktop table — the desktop
- * table needs horizontal scrolling on a phone, this does not. Read-only:
- * admin editing lives on the desktop layout / admin panel.
+ * Mobile player pool. Card list with incremental loading so 300+ players stay smooth.
  */
 export const MobilePlayersView: React.FC = () => {
   const { state } = useAuction();
@@ -16,6 +16,11 @@ export const MobilePlayersView: React.FC = () => {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [visibleCount, setVisibleCount] = useState(MOBILE_PAGE_SIZE);
+
+  useEffect(() => {
+    setVisibleCount(MOBILE_PAGE_SIZE);
+  }, [search, statusFilter]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -29,6 +34,8 @@ export const MobilePlayersView: React.FC = () => {
       );
     });
   }, [players, search, statusFilter]);
+
+  const visiblePlayers = filtered.slice(0, visibleCount);
 
   const statusFilters = [
     { value: 'ALL', label: 'All' },
@@ -69,7 +76,7 @@ export const MobilePlayersView: React.FC = () => {
       </div>
 
       <p className="text-[11px] font-semibold text-slate-500 px-1">
-        {filtered.length} of {players.length} players
+        Showing {visiblePlayers.length} of {filtered.length} matching players ({players.length} total)
       </p>
 
       {/* Card list */}
@@ -80,7 +87,7 @@ export const MobilePlayersView: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-2">
-          {filtered.map((p) => {
+          {visiblePlayers.map((p) => {
             const badge = getStatusBadgeStyle(p.status);
             const soldTeam = p.soldToTeamId ? teams.find((t) => t.id === p.soldToTeamId) : null;
             return (
@@ -104,6 +111,25 @@ export const MobilePlayersView: React.FC = () => {
               </div>
             );
           })}
+
+          {filtered.length > visibleCount && (
+            <div className="pt-2 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + MOBILE_PAGE_SIZE)}
+                className="flex-1 py-3 rounded-2xl bg-white border border-slate-300 text-slate-800 font-['Outfit'] font-bold text-xs min-h-[44px]"
+              >
+                Load {Math.min(MOBILE_PAGE_SIZE, filtered.length - visibleCount)} More
+              </button>
+              <button
+                type="button"
+                onClick={() => setVisibleCount(filtered.length)}
+                className="px-4 py-3 rounded-2xl bg-indigo-600 text-white font-['Outfit'] font-bold text-xs min-h-[44px]"
+              >
+                Show All ({filtered.length})
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

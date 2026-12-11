@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import {
   Trophy,
   Shield,
@@ -19,7 +19,10 @@ import {
   getRoleBadgeStyle,
   getTeamStatusBadge,
 } from '../utils/formatters';
-import { AuctionExportModal } from './AuctionExportModal';
+
+const AuctionExportModal = lazy(() =>
+  import('./AuctionExportModal').then((m) => ({ default: m.AuctionExportModal }))
+);
 
 interface TeamSquadsViewProps {
   initialTeamId?: string;
@@ -59,10 +62,14 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
 
   return (
     <div className="space-y-6 pb-12 max-w-7xl mx-auto">
-      <AuctionExportModal
-        isOpen={isExportOpen}
-        onClose={() => setIsExportOpen(false)}
-      />
+      {isExportOpen && (
+        <Suspense fallback={null}>
+          <AuctionExportModal
+            isOpen={isExportOpen}
+            onClose={() => setIsExportOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* Team Dropdown Selector */}
       <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">

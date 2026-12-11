@@ -27,12 +27,16 @@ const ROOT_KPL_FILE = path.join(process.cwd(), 'myauctionkpl.json');
 
 class AuctionDatabase {
   private state: FullAuctionState;
+  private stateVersion: number = 1;
 
   constructor() {
     this.ensureDataDir();
     this.state = this.loadFromDisk();
-    // Guarantee myauctionkpl.json is initially saved immediately
     this.saveToDisk();
+  }
+
+  public getStateVersion(): number {
+    return this.stateVersion;
   }
 
   private ensureDataDir() {
@@ -215,35 +219,12 @@ class AuctionDatabase {
   }
 
   private saveToDisk() {
+    this.stateVersion += 1;
     try {
       this.ensureDataDir();
-      const content = JSON.stringify(this.state, null, 2);
+      // Persist to single primary DB file (HTML reports are generated on demand at export time)
+      const content = JSON.stringify(this.state);
       fs.writeFileSync(DB_FILE, content, 'utf-8');
-      fs.writeFileSync(KPL_DB_FILE, content, 'utf-8');
-      try {
-        fs.writeFileSync(ROOT_KPL_FILE, content, 'utf-8');
-      } catch {
-        // ignore root permission issues if any
-      }
-
-      // Automatically generate and write standalone offline HTML file
-      try {
-        const html = generateStandaloneAuctionHTML(this.state);
-        fs.writeFileSync(path.join(DATA_DIR, 'myauctionkpl.html'), html, 'utf-8');
-        fs.writeFileSync(path.join(process.cwd(), 'myauctionkpl.html'), html, 'utf-8');
-        const pubDir = path.join(process.cwd(), 'public');
-        if (fs.existsSync(pubDir)) {
-          fs.writeFileSync(path.join(pubDir, 'myauctionkpl.html'), html, 'utf-8');
-          fs.writeFileSync(path.join(pubDir, 'cricket_auction_report.html'), html, 'utf-8');
-        }
-        const distDir = path.join(process.cwd(), 'dist');
-        if (fs.existsSync(distDir)) {
-          fs.writeFileSync(path.join(distDir, 'myauctionkpl.html'), html, 'utf-8');
-          fs.writeFileSync(path.join(distDir, 'cricket_auction_report.html'), html, 'utf-8');
-        }
-      } catch (htmlErr) {
-        console.error('Failed to write standalone HTML report:', htmlErr);
-      }
     } catch (err) {
       console.error('Failed to persist database to disk:', err);
     }
@@ -255,20 +236,10 @@ class AuctionDatabase {
     const filePath = path.join(DATA_DIR, `${cleanName}.json`);
     const content = JSON.stringify(this.state, null, 2);
     fs.writeFileSync(filePath, content, 'utf-8');
-    if (cleanName.toLowerCase() === 'myauctionkpl') {
-      try {
-        fs.writeFileSync(ROOT_KPL_FILE, content, 'utf-8');
-      } catch {}
-    }
 
     try {
       const html = generateStandaloneAuctionHTML(this.state);
       fs.writeFileSync(path.join(DATA_DIR, `${cleanName}.html`), html, 'utf-8');
-      fs.writeFileSync(path.join(process.cwd(), `${cleanName}.html`), html, 'utf-8');
-      const pubDir = path.join(process.cwd(), 'public');
-      if (fs.existsSync(pubDir)) {
-        fs.writeFileSync(path.join(pubDir, `${cleanName}.html`), html, 'utf-8');
-      }
     } catch (htmlErr) {
       console.error('Failed to write custom HTML report:', htmlErr);
     }

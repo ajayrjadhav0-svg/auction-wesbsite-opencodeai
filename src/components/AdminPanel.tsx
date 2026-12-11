@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, Suspense, lazy } from 'react';
 import {
   Shield,
   Gavel,
@@ -41,8 +41,11 @@ import { JsonRestoreModal } from './admin/JsonRestoreModal';
 import { BackupRestoreCard } from './admin/BackupRestoreCard';
 import { AdminAccessGate } from './admin/AdminAccessGate';
 import { TotpSetupCard } from './admin/TotpSetupCard';
-import { AuctionExportModal } from './AuctionExportModal';
 import { EditLeagueModal } from './admin/EditLeagueModal';
+
+const AuctionExportModal = lazy(() =>
+  import('./AuctionExportModal').then((m) => ({ default: m.AuctionExportModal }))
+);
 import { EditRulesModal } from './admin/EditRulesModal';
 import { PRESET_20_TEAMS } from '../utils/teamPresets';
 
@@ -1654,10 +1657,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
       />
 
       {/* 7. Data Export Suite Modal */}
-      <AuctionExportModal
-        isOpen={isExportOpen}
-        onClose={() => setIsExportOpen(false)}
-      />
+      {isExportOpen && (
+        <Suspense fallback={null}>
+          <AuctionExportModal
+            isOpen={isExportOpen}
+            onClose={() => setIsExportOpen(false)}
+          />
+        </Suspense>
+      )}
 
       {/* 8. Edit League Name & Logo Modal */}
       <EditLeagueModal

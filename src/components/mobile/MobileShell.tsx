@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, Suspense, lazy } from 'react';
 import {
   LayoutDashboard,
   Gavel,
@@ -23,7 +23,10 @@ import {
 import { ActiveNav } from '../../types';
 import { useAuction } from '../../context/AuctionContext';
 import { useViewMode, ViewPreference } from '../../context/ViewModeContext';
-import { AuctionExportModal } from '../AuctionExportModal';
+
+const AuctionExportModal = lazy(() =>
+  import('../AuctionExportModal').then((m) => ({ default: m.AuctionExportModal }))
+);
 
 interface MobileShellProps {
   activeNav: ActiveNav;
@@ -293,7 +296,11 @@ export const MobileShell: React.FC<MobileShellProps> = ({ activeNav, onSelectNav
       )}
 
       {/* PDF / Print report — same export modal the desktop header uses */}
-      <AuctionExportModal isOpen={isExportOpen} onClose={() => setIsExportOpen(false)} />
+      {isExportOpen && (
+        <Suspense fallback={null}>
+          <AuctionExportModal isOpen={isExportOpen} onClose={() => setIsExportOpen(false)} />
+        </Suspense>
+      )}
     </div>
   );
 };

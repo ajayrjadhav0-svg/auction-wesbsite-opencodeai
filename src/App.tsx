@@ -1,21 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { ActiveNav } from './types';
 import { AuctionProvider, useAuction } from './context/AuctionContext';
 import { ViewModeProvider, useViewMode } from './context/ViewModeContext';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
-import { DashboardView } from './components/DashboardView';
-import { LiveAuctionView } from './components/LiveAuctionView';
-import { LiveAuctionStage } from './components/LiveAuctionStage';
-import { PlayersView } from './components/PlayersView';
-import { TeamsView } from './components/TeamsView';
-import { TeamSquadsView } from './components/TeamSquadsView';
-import { AuctionHistoryView } from './components/AuctionHistoryView';
-import { AnalyticsView } from './components/AnalyticsView';
-import { SettingsView } from './components/SettingsView';
-import { AdminPanel } from './components/AdminPanel';
-import { AdminAccessGate } from './components/admin/AdminAccessGate';
-import { PlayerRegistrationView } from './components/PlayerRegistrationView';
 import { MobileShell } from './components/mobile/MobileShell';
 import { MobileViewRouter } from './components/mobile/MobileViewRouter';
 import {
@@ -26,6 +14,49 @@ import {
   History,
   BarChart3,
 } from 'lucide-react';
+
+const DashboardView = lazy(() =>
+  import('./components/DashboardView').then((m) => ({ default: m.DashboardView }))
+);
+const LiveAuctionView = lazy(() =>
+  import('./components/LiveAuctionView').then((m) => ({ default: m.LiveAuctionView }))
+);
+const LiveAuctionStage = lazy(() =>
+  import('./components/LiveAuctionStage').then((m) => ({ default: m.LiveAuctionStage }))
+);
+const PlayersView = lazy(() =>
+  import('./components/PlayersView').then((m) => ({ default: m.PlayersView }))
+);
+const TeamsView = lazy(() =>
+  import('./components/TeamsView').then((m) => ({ default: m.TeamsView }))
+);
+const TeamSquadsView = lazy(() =>
+  import('./components/TeamSquadsView').then((m) => ({ default: m.TeamSquadsView }))
+);
+const AuctionHistoryView = lazy(() =>
+  import('./components/AuctionHistoryView').then((m) => ({ default: m.AuctionHistoryView }))
+);
+const AnalyticsView = lazy(() =>
+  import('./components/AnalyticsView').then((m) => ({ default: m.AnalyticsView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const AdminPanel = lazy(() =>
+  import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
+);
+const AdminAccessGate = lazy(() =>
+  import('./components/admin/AdminAccessGate').then((m) => ({ default: m.AdminAccessGate }))
+);
+const PlayerRegistrationView = lazy(() =>
+  import('./components/PlayerRegistrationView').then((m) => ({ default: m.PlayerRegistrationView }))
+);
+
+const ViewFallback = () => (
+  <div className="flex items-center justify-center py-16 text-xs font-semibold text-slate-400">
+    Loading view...
+  </div>
+);
 
 const NAV_STORAGE_KEY = 'cricket_auction_active_nav';
 
@@ -90,7 +121,11 @@ function AuctionAppContent() {
   })();
 
   if (isStageView) {
-    return <LiveAuctionStage />;
+    return (
+      <Suspense fallback={<ViewFallback />}>
+        <LiveAuctionStage />
+      </Suspense>
+    );
   }
 
   const defaultTeamId = state?.teams[0]?.id || 'mumbai-titans';
@@ -142,49 +177,51 @@ function AuctionAppContent() {
 
         {/* View Router */}
         <main className="flex-1 p-3.5 sm:p-5 md:p-6 pb-20 lg:pb-8 max-w-7xl w-full mx-auto">
-          {activeNav === 'dashboard' && (
-            <DashboardView
-              onNavigate={setActiveNav}
-              onSelectTeamForSquad={handleSelectTeamForSquad}
-            />
-          )}
-
-          {activeNav === 'live-auction' && <LiveAuctionView />}
-
-          {activeNav === 'register' && (
-            <PlayerRegistrationView onBackToApp={() => setActiveNav('dashboard')} />
-          )}
-
-          {activeNav === 'admin' &&
-            (role === 'admin' ? (
-              <AdminPanel onSelectNav={setActiveNav} />
-            ) : (
-              <AdminAccessGate
-                onUnlockSuccess={() => setActiveNav('admin')}
-                onReturnToDashboard={() => setActiveNav('dashboard')}
+          <Suspense fallback={<ViewFallback />}>
+            {activeNav === 'dashboard' && (
+              <DashboardView
+                onNavigate={setActiveNav}
+                onSelectTeamForSquad={handleSelectTeamForSquad}
               />
-            ))}
+            )}
 
-          {activeNav === 'players' && (
-            <PlayersView onNavigateToAuction={handleNavigateToAuction} />
-          )}
+            {activeNav === 'live-auction' && <LiveAuctionView />}
 
-          {activeNav === 'teams' && (
-            <TeamsView
-              onNavigate={setActiveNav}
-              onSelectTeamForSquad={handleSelectTeamForSquad}
-            />
-          )}
+            {activeNav === 'register' && (
+              <PlayerRegistrationView onBackToApp={() => setActiveNav('dashboard')} />
+            )}
 
-          {activeNav === 'team-squads' && (
-            <TeamSquadsView initialTeamId={selectedSquadTeamId || defaultTeamId} />
-          )}
+            {activeNav === 'admin' &&
+              (role === 'admin' ? (
+                <AdminPanel onSelectNav={setActiveNav} />
+              ) : (
+                <AdminAccessGate
+                  onUnlockSuccess={() => setActiveNav('admin')}
+                  onReturnToDashboard={() => setActiveNav('dashboard')}
+                />
+              ))}
 
-          {activeNav === 'auction-history' && <AuctionHistoryView />}
+            {activeNav === 'players' && (
+              <PlayersView onNavigateToAuction={handleNavigateToAuction} />
+            )}
 
-          {activeNav === 'analytics' && <AnalyticsView />}
+            {activeNav === 'teams' && (
+              <TeamsView
+                onNavigate={setActiveNav}
+                onSelectTeamForSquad={handleSelectTeamForSquad}
+              />
+            )}
 
-          {activeNav === 'settings' && <SettingsView onSelectNav={setActiveNav} />}
+            {activeNav === 'team-squads' && (
+              <TeamSquadsView initialTeamId={selectedSquadTeamId || defaultTeamId} />
+            )}
+
+            {activeNav === 'auction-history' && <AuctionHistoryView />}
+
+            {activeNav === 'analytics' && <AnalyticsView />}
+
+            {activeNav === 'settings' && <SettingsView onSelectNav={setActiveNav} />}
+          </Suspense>
         </main>
 
         {/* Bottom Quick Navigation Bar (desktop layout on narrow screens only) */}

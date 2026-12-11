@@ -1,10 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, Suspense, lazy } from 'react';
 import { Menu, Gavel, RefreshCw, Shield, Share2, Check, Settings, Printer } from 'lucide-react';
 import { ActiveNav } from '../types';
 import { useAuction } from '../context/AuctionContext';
 import { formatINR } from '../utils/formatters';
-import { AuctionExportModal } from './AuctionExportModal';
 import { ViewModeSwitcher } from './ViewModeSwitcher';
+
+const AuctionExportModal = lazy(() =>
+  import('./AuctionExportModal').then((m) => ({ default: m.AuctionExportModal }))
+);
 
 interface HeaderProps {
   activeNav: ActiveNav;
@@ -165,10 +168,14 @@ export const Header: React.FC<HeaderProps> = ({
           <span>{notification.message}</span>
         </div>
       )}
-      <AuctionExportModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-      />
+      {isExportModalOpen && (
+        <Suspense fallback={null}>
+          <AuctionExportModal
+            isOpen={isExportModalOpen}
+            onClose={() => setIsExportModalOpen(false)}
+          />
+        </Suspense>
+      )}
     </header>
   );
 };

@@ -172,6 +172,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const initialFetchDoneRef = useRef<boolean>(false);
   const suppressSalePopupRef = useRef<boolean>(false);
   const saleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastStateEtagRef = useRef<string | null>(null);
 
   // Synchronize state changes to localStorage
   const updateStateAndPersist = useCallback((newState: FullAuctionState) => {
@@ -431,8 +432,18 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const fetchState = useCallback(async () => {
     try {
-      const res = await adminApiFetch('/api/state');
+      const headers: Record<string, string> = {};
+      if (lastStateEtagRef.current) {
+        headers['If-None-Match'] = lastStateEtagRef.current;
+      }
+      const res = await adminApiFetch('/api/state', { headers });
+      if (res.status === 304) {
+        setError(null);
+        return;
+      }
       if (res.ok) {
+        const nextEtag = res.headers.get('etag');
+        if (nextEtag) lastStateEtagRef.current = nextEtag;
         const data: FullAuctionState = await res.json();
         if (data && Array.isArray(data.teams) && Array.isArray(data.players)) {
           updateStateAndPersist(data);
