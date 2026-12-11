@@ -6,7 +6,6 @@ import {
   Copy,
   Check,
   Share2,
-  Download,
   Shield,
   ArrowRight,
   Sparkles,
@@ -271,32 +270,6 @@ export const PlayerRegistrationView: React.FC<PlayerRegistrationViewProps> = ({
     setSrNo(nextRecommendedSrNo + 1);
   };
 
-  // Direct CSV Export of players (SR no, name, role, village)
-  const handleExportPlayersCSV = () => {
-    if (!state || !state.players) return;
-    const headers = 'SR no,name,role,village\n';
-    const rows = state.players
-      .map((p, idx) => {
-        const sr = p.srNo || idx + 1;
-        const v = (p.village || '').replace(/"/g, '""');
-        const n = p.name.replace(/"/g, '""');
-        return `${sr},"${n}","${p.role}","${v}"`;
-      })
-      .join('\n');
-
-    const blob = new Blob(['\uFEFF' + headers + rows], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    const filename = `${(state.settings.tournamentName || 'cricket_auction').toLowerCase().replace(/\s+/g, '_')}_players_list.csv`;
-    link.setAttribute('download', filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    showNotification('success', `Exported ${filename} with SR No, Name, Role, Village`);
-  };
-
   const roles: { role: PlayerRole; desc: string; icon: string }[] = [
     { role: 'Batsman', desc: 'Top/Middle order specialist', icon: '🏏' },
     { role: 'Bowler', desc: 'Fast / Spin attack bowler', icon: '🎯' },
@@ -363,16 +336,6 @@ export const PlayerRegistrationView: React.FC<PlayerRegistrationViewProps> = ({
             >
               <Share2 className="w-4 h-4" />
               <span>WhatsApp</span>
-            </button>
-
-            <button
-              onClick={handleExportPlayersCSV}
-              id="btn-export-players-csv-top"
-              className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold font-['Outfit'] flex items-center gap-1.5 shadow-sm transition-all"
-              title="Export CSV (SR no, name, role, village)"
-            >
-              <Download className="w-4 h-4" />
-              <span>Export CSV</span>
             </button>
           </div>
         </div>

@@ -25,7 +25,6 @@ import {
   Trophy,
   Download,
   Trash2,
-  Database,
 } from 'lucide-react';
 import { useAuction } from '../context/AuctionContext';
 import { formatINR, formatPoints, getRoleBadgeStyle } from '../utils/formatters';
@@ -233,31 +232,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
     setTimeout(() => setCopiedRegLink(false), 3000);
   };
 
-  const handleExportPlayersRegistrationCSV = () => {
-    if (!state?.players) return;
-    const headers = 'SR no,name,role,village\n';
-    const rows = state.players
-      .map((p, idx) => {
-        const sr = p.srNo || idx + 1;
-        const v = (p.village || '').replace(/"/g, '""');
-        const n = p.name.replace(/"/g, '""');
-        return `${sr},"${n}","${p.role}","${v}"`;
-      })
-      .join('\n');
-
-    const blob = new Blob(['\uFEFF' + headers + rows], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    const filename = `${(state.settings.tournamentName || 'cricket_auction').toLowerCase().replace(/\s+/g, '_')}_players_list.csv`;
-    link.setAttribute('download', filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    showNotification('success', 'Exported Players CSV (SR No, Name, Role, Village)');
-  };
-
   const handleEnterPlayerToHammer = async (playerToEnter?: Player) => {
     const target = playerToEnter || resolvedPlayer;
     if (!target) {
@@ -416,24 +390,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
           >
             <Trophy className="w-3.5 h-3.5 text-amber-500" />
             <span>League Name & Logo</span>
-          </button>
-          <button
-            id="btn-top-export-backup"
-            onClick={() => void exportFullBackup()}
-            className="px-3.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50/90 hover:bg-emerald-100 text-emerald-900 font-['Outfit'] font-bold text-xs shadow-2xs flex items-center gap-1.5 transition-colors"
-            title="Download complete auction backup (.json) with all players, photos, teams & sales"
-          >
-            <Download className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Backup Auction</span>
-          </button>
-          <button
-            id="btn-top-restore-backup"
-            onClick={() => setIsJsonRestoreOpen(true)}
-            className="px-3.5 py-1.5 rounded-xl border border-amber-200 bg-amber-50/80 hover:bg-amber-100 text-amber-900 font-['Outfit'] font-bold text-xs shadow-2xs flex items-center gap-1.5 transition-colors"
-            title="Import a previously exported .json auction backup"
-          >
-            <Database className="w-3.5 h-3.5" />
-            <span>Restore Backup</span>
           </button>
           <button
             onClick={handleOpenStage}
@@ -1179,38 +1135,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
             <UserPlus className="w-3.5 h-3.5" />
             <span>Open Registration Form</span>
           </button>
-
-          {/* Upload CSV (ID, Name, Role, Village) */}
-          <button
-            onClick={() => setIsCsvUploadOpen(true)}
-            id="btn-admin-banner-upload-csv"
-            title="Upload CSV of players containing ID, Name, Role, Village"
-            className="px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold font-['Outfit'] flex items-center gap-1.5 shadow-sm transition-all"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>Upload Players CSV</span>
-          </button>
-
-          {/* Erase All Players */}
-          <button
-            onClick={handleClearAllPlayersClick}
-            id="btn-admin-banner-erase-players"
-            title="Erase all player records to start fresh"
-            className="px-3.5 py-2 rounded-xl bg-rose-800/80 hover:bg-rose-700 text-white text-xs font-bold font-['Outfit'] flex items-center gap-1.5 border border-rose-600/50 shadow-sm transition-all"
-          >
-            <Trash2 className="w-3.5 h-3.5 text-rose-300" />
-            <span>Erase All Players</span>
-          </button>
-
-          {/* Export CSV (SR No, Name, Role, Village) */}
-          <button
-            onClick={handleExportPlayersRegistrationCSV}
-            id="btn-admin-banner-export-csv"
-            className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-bold font-['Outfit'] flex items-center gap-1.5 border border-white/10 transition-all"
-          >
-            <Download className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Export CSV</span>
-          </button>
         </div>
       </div>
 
@@ -1292,11 +1216,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
             <button
               id="btn-admin-upload-csv"
               onClick={() => setIsCsvUploadOpen(true)}
-              title="Upload CSV of players containing ID, Name, Role, Village"
+              title="Bulk upload players from CSV / Google Forms (supports Google Drive photo links)"
               className="px-3.5 py-2.5 rounded-2xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-['Outfit'] font-bold text-xs shadow-2xs flex items-center gap-1.5 transition-colors"
             >
               <Upload className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Upload CSV (ID, Name, Role, Village)</span>
+              <span>Upload Players CSV</span>
             </button>
 
             {/* Erase All Players */}
@@ -1310,29 +1234,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
               <span>Erase All Players</span>
             </button>
 
-            {/* Player Self-Registration Link */}
-            <button
-              id="btn-admin-player-reg-link"
-              onClick={handleCopyRegistrationLink}
-              title="Copy player self-registration link"
-              className="px-3.5 py-2.5 rounded-2xl border border-indigo-200 bg-indigo-50/80 hover:bg-indigo-100 text-indigo-700 font-['Outfit'] font-bold text-xs shadow-2xs flex items-center gap-1.5 transition-colors"
-            >
-              {copiedRegLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5 text-indigo-600" />}
-              <span>{copiedRegLink ? 'Reg Link Copied!' : 'Player Reg Link'}</span>
-            </button>
-
-            {/* Export Players CSV (SR No, Name, Role, Village) */}
-            <button
-              id="btn-admin-export-players-csv"
-              onClick={handleExportPlayersRegistrationCSV}
-              title="Export CSV (SR no, name, role, village)"
-              className="px-3.5 py-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-800 font-['Outfit'] font-bold text-xs shadow-2xs flex items-center gap-1.5 transition-colors"
-            >
-              <Download className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Players CSV</span>
-            </button>
-
-            {/* Export Reports (PDF / Excel) */}
+            {/* Export Reports (PDF / Excel / CSV) */}
             <button
               id="btn-admin-export-reports"
               onClick={() => setIsExportOpen(true)}

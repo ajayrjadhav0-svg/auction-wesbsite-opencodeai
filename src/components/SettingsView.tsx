@@ -7,8 +7,6 @@ import {
   ArrowRight,
   Trophy,
   Edit2,
-  Download,
-  Upload,
 } from 'lucide-react';
 import { useAuction } from '../context/AuctionContext';
 import { ActiveNav } from '../types';
@@ -16,7 +14,6 @@ import { formatPoints } from '../utils/formatters';
 import { AdminLoginModal } from './admin/AdminLoginModal';
 import { EditLeagueModal } from './admin/EditLeagueModal';
 import { EditRulesModal } from './admin/EditRulesModal';
-import { JsonRestoreModal } from './admin/JsonRestoreModal';
 
 interface SettingsViewProps {
   onSelectNav?: (nav: ActiveNav) => void;
@@ -30,15 +27,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onSelectNav }) => {
     getViewerShareUrl,
     showNotification,
     updateSettings,
-    exportFullBackup,
-    restoreDatabase,
   } = useAuction();
 
   const [copiedLink, setCopiedLink] = useState(false);
   const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [isEditLeagueOpen, setIsEditLeagueOpen] = useState(false);
   const [isEditRulesOpen, setIsEditRulesOpen] = useState(false);
-  const [isJsonRestoreOpen, setIsJsonRestoreOpen] = useState(false);
 
   if (!state) {
     return <div className="p-8 text-slate-400">Loading settings...</div>;
@@ -202,23 +196,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onSelectNav }) => {
               </div>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
-              <button
-                type="button"
-                onClick={() => void exportFullBackup()}
-                className="px-3.5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-['Outfit'] font-extrabold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Backup Auction</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setIsJsonRestoreOpen(true)}
-                className="px-3.5 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-['Outfit'] font-extrabold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>Restore Backup</span>
-              </button>
+            <div className="flex items-center gap-2">
               {onSelectNav && (
                 <button
                   onClick={() => onSelectNav('admin')}
@@ -292,13 +270,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onSelectNav }) => {
         onSave={async (updates) => {
           await updateSettings(updates);
         }}
-      />
-
-      <JsonRestoreModal
-        isOpen={isJsonRestoreOpen}
-        onClose={() => setIsJsonRestoreOpen(false)}
-        onRestore={restoreDatabase}
-        onExportCurrentBackup={() => exportFullBackup()}
       />
     </div>
   );
