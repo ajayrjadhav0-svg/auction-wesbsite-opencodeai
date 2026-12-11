@@ -38,6 +38,7 @@ import { TeamSquadModal } from './admin/TeamSquadModal';
 import { AddNewPlayerModal } from './admin/AddNewPlayerModal';
 import { CsvUploadModal } from './admin/CsvUploadModal';
 import { JsonRestoreModal } from './admin/JsonRestoreModal';
+import { BackupRestoreCard } from './admin/BackupRestoreCard';
 import { AdminAccessGate } from './admin/AdminAccessGate';
 import { TotpSetupCard } from './admin/TotpSetupCard';
 import { AuctionExportModal } from './AuctionExportModal';
@@ -68,6 +69,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
     importPlayerRows,
     addPlayer,
     restoreDatabase,
+    exportFullBackup,
     getViewerShareUrl,
     showNotification,
   } = useAuction();
@@ -413,9 +415,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
             <span>League Name & Logo</span>
           </button>
           <button
+            id="btn-top-export-backup"
+            onClick={() => void exportFullBackup()}
+            className="px-3.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50/90 hover:bg-emerald-100 text-emerald-900 font-['Outfit'] font-bold text-xs shadow-2xs flex items-center gap-1.5 transition-colors"
+            title="Download complete auction backup (.json) with all players, photos, teams & sales"
+          >
+            <Download className="w-3.5 h-3.5 text-emerald-600" />
+            <span>Backup Auction</span>
+          </button>
+          <button
             id="btn-top-restore-backup"
             onClick={() => setIsJsonRestoreOpen(true)}
             className="px-3.5 py-1.5 rounded-xl border border-amber-200 bg-amber-50/80 hover:bg-amber-100 text-amber-900 font-['Outfit'] font-bold text-xs shadow-2xs flex items-center gap-1.5 transition-colors"
+            title="Import a previously exported .json auction backup"
           >
             <Database className="w-3.5 h-3.5" />
             <span>Restore Backup</span>
@@ -1530,6 +1542,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
         </div>
       </div>
 
+      {/* EMERGENCY BACKUP & RESTORE — full auction export & recovery */}
+      <BackupRestoreCard onOpenRestoreModal={() => setIsJsonRestoreOpen(true)} />
+
       {/* ACCOUNT SECURITY — authenticator-app (TOTP) two-step verification */}
       <TotpSetupCard />
 
@@ -1674,6 +1689,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
         isOpen={isJsonRestoreOpen}
         onClose={() => setIsJsonRestoreOpen(false)}
         onRestore={restoreDatabase}
+        onExportCurrentBackup={() => exportFullBackup()}
       />
     </div>
   );

@@ -20,6 +20,7 @@ import {
 import { generateStandaloneAuctionHTML } from './htmlGenerator';
 
 const DATA_DIR = path.join(process.cwd(), 'data');
+const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
 const DB_FILE = path.join(DATA_DIR, 'cricket_auction_database.json');
 const KPL_DB_FILE = path.join(DATA_DIR, 'myauctionkpl.json');
 const ROOT_KPL_FILE = path.join(process.cwd(), 'myauctionkpl.json');
@@ -37,6 +38,9 @@ class AuctionDatabase {
   private ensureDataDir() {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(BACKUPS_DIR)) {
+      fs.mkdirSync(BACKUPS_DIR, { recursive: true });
     }
   }
 
@@ -918,11 +922,183 @@ class AuctionDatabase {
   }
 
   /**
+   * Return the complete un-slimmed auction backup payload with metadata.
+   * Preserves all embedded base64 player photos, tournament logo, teams,
+   * players, bidding state, and transactions.
+   */
+  public getFullBackupPayload(): FullAuctionState & {
+    _backupMeta: {
+      exportedAt: string;
+      formatVersion: number;
+      tournamentName: string;
+      playersCount: number;
+      teamsCount: number;
+      soldCount: number;
+      transactionsCount: number;
+      photosEmbeddedCount: number;
+    };
+  } {
+    const players = Array.isArray(this.state.players) ? this.state.players : [];
+    const teams = Array.isArray(this.state.teams) ? this.state.teams : [];
+    const transactions = Array.isArray(this.state.transactions) ? this.state.transactions : [];
+    const photosEmbeddedCount = players.filter(
+      p => (typeof p.photo === 'string' && p.photo.startsWith('data:image/')) ||
+           (typeof p.photoUrl === 'string' && p.photoUrl.startsWith('data:image/'))
+    ).length;
+
+    return {
+      ...this.state,
+      _backupMeta: {
+        exportedAt: new Date().toISOString(),
+        formatVersion: 2,
+        tournamentName: this.state.settings?.tournamentName || 'Cricket League Auction',
+        playersCount: players.length,
+        teamsCount: teams.length,
+        soldCount: players.filter(p => p.status === 'SOLD').length,
+        transactionsCount: transactions.length,
+        photosEmbeddedCount,
+      },
+    };
+  }
+
+  /**
+   * Save a timestamped backup snapshot into data/backups/ and prune old snapshots.
+   */
+  public createBackupSnapshot(label: string = 'manual'): {
+    name: string;
+    createdAt: string;
+    sizeBytes: number;
+    tournamentName: string;
+    playersCount: number;
+    teamsCount: number;
+    soldCount: number;
+    transactionsCount: number;
+  } {
+    this.ensureDataDir();
+    const cleanLabel = label.replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 24) || 'manual';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const fileName = `${cleanLabel}-${stamp}.json`;
+    const filePath = path.join(BACKUPS_DIR, fileName);
+    const payload = this.getFullBackupPayload();
+    const content = JSON.stringify(payload, null, 2);
+    fs.writeFileSync(filePath, content, 'utf-8');
+
+    // Keep up to 15 newest snapshot files in data/backups/
+    try {
+      const entries = fs.readdirSync(BACKUPS_DIR)
+        .filter(f => f.endsWith('.json'))
+        .map(f => ({
+          name: f,
+          mtimeMs: fs.statSync(path.join(BACKUPS_DIR, f)).mtimeMs,
+        }))
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+      entries.slice(15).forEach(old => {
+        try {
+          fs.unlinkSync(path.join(BACKUPS_DIR, old.name));
+        } catch {}
+      });
+    } catch {}
+
+    return {
+      name: fileName,
+      createdAt: payload._backupMeta.exportedAt,
+      sizeBytes: Buffer.byteLength(content, 'utf-8'),
+      tournamentName: payload._backupMeta.tournamentName,
+      playersCount: payload._backupMeta.playersCount,
+      teamsCount: payload._backupMeta.teamsCount,
+      soldCount: payload._backupMeta.soldCount,
+      transactionsCount: payload._backupMeta.transactionsCount,
+    };
+  }
+
+  /**
+   * List available server-side backup snapshots (newest first).
+   */
+  public listBackupSnapshots(): Array<{
+    name: string;
+    createdAt: string;
+    sizeBytes: number;
+    tournamentName: string;
+    playersCount: number;
+    teamsCount: number;
+    soldCount: number;
+    transactionsCount: number;
+  }> {
+    this.ensureDataDir();
+    try {
+      const files = fs.readdirSync(BACKUPS_DIR).filter(f => f.endsWith('.json'));
+      return files
+        .map(name => {
+          const fullPath = path.join(BACKUPS_DIR, name);
+          const stat = fs.statSync(fullPath);
+          try {
+            const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf-8'));
+            const meta = parsed?._backupMeta;
+            const players = Array.isArray(parsed?.players) ? parsed.players : [];
+            const teams = Array.isArray(parsed?.teams) ? parsed.teams : [];
+            const transactions = Array.isArray(parsed?.transactions) ? parsed.transactions : [];
+            return {
+              name,
+              createdAt: meta?.exportedAt || stat.mtime.toISOString(),
+              sizeBytes: stat.size,
+              tournamentName: meta?.tournamentName || parsed?.settings?.tournamentName || 'Cricket League Auction',
+              playersCount: typeof meta?.playersCount === 'number' ? meta.playersCount : players.length,
+              teamsCount: typeof meta?.teamsCount === 'number' ? meta.teamsCount : teams.length,
+              soldCount: typeof meta?.soldCount === 'number' ? meta.soldCount : players.filter((p: any) => p.status === 'SOLD').length,
+              transactionsCount: typeof meta?.transactionsCount === 'number' ? meta.transactionsCount : transactions.length,
+            };
+          } catch {
+            return {
+              name,
+              createdAt: stat.mtime.toISOString(),
+              sizeBytes: stat.size,
+              tournamentName: 'Backup Snapshot',
+              playersCount: 0,
+              teamsCount: 0,
+              soldCount: 0,
+              transactionsCount: 0,
+            };
+          }
+        })
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+    } catch {
+      return [];
+    }
+  }
+
+  public getBackupSnapshotContent(fileName: string): string | null {
+    const safeName = path.basename(fileName || '');
+    if (!safeName.endsWith('.json')) return null;
+    const fullPath = path.join(BACKUPS_DIR, safeName);
+    if (!fs.existsSync(fullPath)) return null;
+    return fs.readFileSync(fullPath, 'utf-8');
+  }
+
+  public restoreBackupSnapshot(fileName: string): { success: boolean; message: string; state: FullAuctionState } {
+    const raw = this.getBackupSnapshotContent(fileName);
+    if (!raw) {
+      return { success: false, message: 'Backup snapshot not found.', state: this.state };
+    }
+    try {
+      const parsed = JSON.parse(raw);
+      return this.restoreFromJson(parsed);
+    } catch (err: any) {
+      return { success: false, message: 'Failed to read snapshot: ' + err.message, state: this.state };
+    }
+  }
+
+  /**
    * Restore the entire auction database from a backed-up JSON state.
    * Replaces players, teams, settings, transactions, and bidding.
    */
-  public restoreFromJson(backup: any): { success: boolean; message: string; state: FullAuctionState } {
+  public restoreFromJson(rawBackup: any): { success: boolean; message: string; state: FullAuctionState } {
     try {
+      const backup = rawBackup?.data && Array.isArray(rawBackup.data.players)
+        ? rawBackup.data
+        : rawBackup?.state && Array.isArray(rawBackup.state.players)
+        ? rawBackup.state
+        : rawBackup;
+
       if (!backup || !Array.isArray(backup.players) || !Array.isArray(backup.teams)) {
         return {
           success: false,
@@ -931,19 +1107,62 @@ class AuctionDatabase {
         };
       }
 
+      // Save an automatic safety snapshot before replacing current state
+      if (this.state.players.length > 0 || this.state.teams.length > 0 || this.state.transactions.length > 0) {
+        try {
+          this.createBackupSnapshot('pre-restore');
+        } catch {}
+      }
+
+      // Preserve stored data-URI images if an older slimmed JSON backup references /api/... URLs
+      const existingPlayersById = new Map<number, Player>();
+      this.state.players.forEach(p => existingPlayersById.set(p.id, p));
+      const existingLogo = this.state.settings?.tournamentLogo;
+
+      const restoredSettings: TournamentSettings = {
+        ...DEFAULT_SETTINGS,
+        ...(backup.settings || {}),
+      };
+      if (
+        restoredSettings.tournamentLogo === '/api/tournament/logo' &&
+        typeof existingLogo === 'string' &&
+        existingLogo.startsWith('data:image/')
+      ) {
+        restoredSettings.tournamentLogo = existingLogo;
+      }
+
+      const restoredPlayers: Player[] = backup.players.map((p: Player) => {
+        const nextPlayer = { ...p };
+        const existing = existingPlayersById.get(p.id);
+        if (existing) {
+          const existingPhoto = [existing.photo, existing.photoUrl].find(
+            v => typeof v === 'string' && v.startsWith('data:image/')
+          );
+          if (
+            existingPhoto &&
+            ((typeof nextPlayer.photo === 'string' && nextPlayer.photo.startsWith('/api/players/')) ||
+              (typeof nextPlayer.photoUrl === 'string' && nextPlayer.photoUrl.startsWith('/api/players/')))
+          ) {
+            nextPlayer.photo = existingPhoto;
+            nextPlayer.photoUrl = existingPhoto;
+          }
+        }
+        return nextPlayer;
+      });
+
       const restoredState: FullAuctionState = {
-        settings: backup.settings || { ...DEFAULT_SETTINGS },
+        settings: restoredSettings,
         teams: backup.teams,
-        players: backup.players,
+        players: restoredPlayers,
         transactions: Array.isArray(backup.transactions) ? backup.transactions : [],
         bidding: backup.bidding || {
           currentPlayerId: 0,
-          currentBid: backup.settings?.defaultReservePrice || 500,
+          currentBid: restoredSettings.defaultReservePrice || 500,
           selectedTeamId: backup.teams[0]?.id || null,
           isActive: false,
           bidHistory: [],
         },
-        summary: backup.summary || this.calculateSummary(backup.players, backup.teams),
+        summary: backup.summary || this.calculateSummary(restoredPlayers, backup.teams),
       };
 
       this.state = restoredState;
@@ -952,7 +1171,7 @@ class AuctionDatabase {
 
       return {
         success: true,
-        message: 'Database restored from backup successfully.',
+        message: `Database restored (${restoredPlayers.length} players, ${backup.teams.length} teams, ${restoredState.transactions.length} transactions).`,
         state: this.state,
       };
     } catch (err: any) {

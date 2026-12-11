@@ -24,6 +24,7 @@ import { useAuction } from '../context/AuctionContext';
 import { PlayerRole } from '../types';
 import { getRoleBadgeStyle } from '../utils/formatters';
 import { compressImageFile } from '../utils/imageUtils';
+import { normalizePhotoValue } from '../utils/photoUtils';
 
 interface PlayerRegistrationViewProps {
   onNavigateToAuction?: () => void;
@@ -114,7 +115,8 @@ export const PlayerRegistrationView: React.FC<PlayerRegistrationViewProps> = ({
       setPhotoUploadError('Photo URL must begin with http:// or https://');
       return;
     }
-    setPhotoUrl(trimmed);
+    const { photoUrl: normalized } = normalizePhotoValue(trimmed);
+    setPhotoUrl(normalized || trimmed);
     setPhotoUrlInput('');
     showNotification('success', 'Player photo URL applied!');
   };
@@ -689,7 +691,7 @@ export const PlayerRegistrationView: React.FC<PlayerRegistrationViewProps> = ({
                     {photoUrl ? (
                       <div className="flex items-center gap-4 p-3.5 bg-slate-50 border border-slate-200 rounded-2xl">
                         <div className="w-16 h-16 rounded-xl overflow-hidden border-2 border-indigo-500 shadow-xs bg-slate-200 shrink-0">
-                          <img src={photoUrl} alt="Player" className="w-full h-full object-cover" />
+                          <img src={photoUrl} alt="Player" referrerPolicy="no-referrer" className="w-full h-full object-cover" />
                         </div>
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-1.5 text-emerald-600 text-xs font-bold">

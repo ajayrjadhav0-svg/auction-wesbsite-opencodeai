@@ -32,7 +32,7 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
   isOpen,
   onClose,
 }) => {
-  const { state, getViewerShareUrl, showNotification, saveFileAs } = useAuction();
+  const { state, role, getViewerShareUrl, showNotification, saveFileAs, exportFullBackup } = useAuction();
   const [copiedText, setCopiedText] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [activeTab, setActiveTab] = useState<'options' | 'print-preview'>('options');
@@ -137,20 +137,10 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
 
   const handleDownloadJSON = async () => {
     try {
-      const jsonContent = JSON.stringify(state, null, 2);
-      const blob = new Blob([jsonContent], { type: 'application/json;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.setAttribute('href', url);
-      link.setAttribute('download', `${cleanFileName}.json`);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-
-      // Also persist on server
-      await saveFileAs(cleanFileName);
-      showNotification('success', `Exported and saved ${cleanFileName}.json!`);
+      await exportFullBackup(cleanFileName);
+      if (role === 'admin') {
+        await saveFileAs(cleanFileName);
+      }
     } catch (err: any) {
       showNotification('error', `Failed to export JSON: ${err.message}`);
     }

@@ -89,6 +89,7 @@ export const MobileLiveAuctionView: React.FC = () => {
             <img
               src={currentPlayer.photoUrl || currentPlayer.photo}
               alt={currentPlayer.name}
+              referrerPolicy="no-referrer"
               className="w-40 h-40 rounded-3xl object-cover border-4 border-white shadow-lg"
               onError={(e) => {
                 (e.currentTarget as HTMLImageElement).style.display = 'none';

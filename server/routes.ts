@@ -578,6 +578,110 @@ apiRouter.post('/import/players', (req: Request, res: Response) => {
   res.json({ ...result, state: db.getState() });
 });
 
+function isSafeExternalPhotoUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function getDriveIdFromUrl(url: string): string | null {
+  if (!/(drive\.google\.com|docs\.google\.com|drive\.usercontent\.google\.com|lh3\.googleusercontent\.com)/i.test(url)) {
+    return null;
+  }
+  const patterns = [
+    /[?&]id=([a-zA-Z0-9_-]{10,})/i,
+    /\/file\/d\/([a-zA-Z0-9_-]{10,})/i,
+    /\/d\/([a-zA-Z0-9_-]{10,})/i,
+  ];
+  for (const re of patterns) {
+    const m = url.match(re);
+    if (m && m[1]) return m[1];
+  }
+  return null;
+}
+
+// Fetch an external / Google Drive player photo link server-side (bypasses CORS) and return a base64 data URI
+apiRouter.post('/import/fetch-photo', async (req: Request, res: Response) => {
+  const rawUrl = String(req.body?.url || '').trim();
+  const parsed = isSafeExternalPhotoUrl(rawUrl);
+  if (!parsed) {
+    return res.status(400).json({ ok: false, message: 'Invalid or unsupported photo URL.' });
+  }
+
+  const driveId = getDriveIdFromUrl(rawUrl);
+  const candidates = driveId
+    ? [
+        `https://drive.google.com/thumbnail?id=${driveId}&sz=w600`,
+        `https://lh3.googleusercontent.com/d/${driveId}=w600`,
+        `https://drive.google.com/uc?export=download&id=${driveId}`,
+      ]
+    : [parsed.toString()];
+
+  let sawPrivateDriveHtml = false;
+  for (const candidateUrl of candidates) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      const upstream = await fetch(candidateUrl, {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; KPL-Auction-Importer/1.0)',
+          Accept: 'image/*,*/*;q=0.8',
+        },
+      });
+      clearTimeout(timer);
+
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      if (upstream.ok && contentType.startsWith('image/')) {
+        const arrayBuf = await upstream.arrayBuffer();
+        if (arrayBuf.byteLength > 0 && arrayBuf.byteLength <= 10 * 1024 * 1024) {
+          const mime = contentType.split(';')[0].trim();
+          const b64 = Buffer.from(arrayBuf).toString('base64');
+          return res.json({ ok: true, dataUri: `data:${mime};base64,${b64}` });
+        }
+      } else if (driveId && contentType.includes('text/html')) {
+        sawPrivateDriveHtml = true;
+      }
+    } catch {
+      // Try next candidate URL
+    }
+  }
+
+  if (sawPrivateDriveHtml) {
+    return res.status(422).json({
+      ok: false,
+      reason: 'private',
+      message: 'Google Drive file is private — set sharing to "Anyone with the link".',
+    });
+  }
+
+  return res.status(422).json({
+    ok: false,
+    message: 'Could not download an image from this link.',
+  });
+});
+
 // Import players legacy
 apiRouter.post('/import', (req: Request, res: Response) => {
   const { players } = req.body;
@@ -685,10 +789,64 @@ apiRouter.post('/restore/json', (req: Request, res: Response) => {
     if (!result.success) {
       return res.status(400).json(result);
     }
+    appendAudit('backup.restore', {
+      players: result.state.players.length,
+      teams: result.state.teams.length,
+      transactions: result.state.transactions.length,
+    });
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ success: false, message: err.message || 'Restore failed', state: db.getState() });
   }
+});
+
+// List server-side emergency backup snapshots
+apiRouter.get('/backup/snapshots', (req: Request, res: Response) => {
+  try {
+    const snapshots = db.listBackupSnapshots();
+    res.json({ ok: true, snapshots });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, message: err.message || 'Failed to list snapshots' });
+  }
+});
+
+// Create a timestamped emergency snapshot on the server
+apiRouter.post('/backup/snapshot', (req: Request, res: Response) => {
+  try {
+    const label = String(req.body?.label || 'manual');
+    const snapshot = db.createBackupSnapshot(label);
+    appendAudit('backup.snapshot', { name: snapshot.name });
+    res.json({
+      ok: true,
+      snapshot,
+      snapshots: db.listBackupSnapshots(),
+      message: `Saved emergency snapshot ${snapshot.name}`,
+    });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, message: err.message || 'Failed to create snapshot' });
+  }
+});
+
+// Download a specific server-side backup snapshot
+apiRouter.get('/backup/snapshots/:name', (req: Request, res: Response) => {
+  const content = db.getBackupSnapshotContent(req.params.name);
+  if (!content) {
+    return res.status(404).json({ ok: false, message: 'Snapshot not found' });
+  }
+  const safeName = req.params.name.replace(/[^a-zA-Z0-9_.-]/g, '');
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+  return res.send(content);
+});
+
+// Restore directly from a server-side backup snapshot
+apiRouter.post('/backup/snapshots/:name/restore', (req: Request, res: Response) => {
+  const result = db.restoreBackupSnapshot(req.params.name);
+  if (!result.success) {
+    return res.status(400).json(result);
+  }
+  appendAudit('backup.restore_snapshot', { name: req.params.name });
+  return res.json(result);
 });
 
 // Save current auction database on server with requested file name (e.g. myauctionkpl.json)
@@ -708,18 +866,19 @@ apiRouter.post('/save-file', (req: Request, res: Response) => {
 
 // JSON Backup Export with filename query or default to myauctionkpl.json
 apiRouter.get('/export/json', (req: Request, res: Response) => {
-  const state = db.getState();
+  const payload = db.getFullBackupPayload();
   const rawFilename = (req.query.filename as string) || 'myauctionkpl';
-  const filename = rawFilename.endsWith('.json') ? rawFilename : `${rawFilename}.json`;
+  const cleanBase = rawFilename.replace(/[^a-zA-Z0-9_.-]/g, '').trim() || 'myauctionkpl';
+  const filename = cleanBase.endsWith('.json') ? cleanBase : `${cleanBase}.json`;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-  return res.send(JSON.stringify(state, null, 2));
+  return res.send(JSON.stringify(payload, null, 2));
 });
 
 // Direct export for myauctionkpl.json
 apiRouter.get('/export/myauctionkpl', (req: Request, res: Response) => {
-  const state = db.getState();
+  const payload = db.getFullBackupPayload();
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="myauctionkpl.json"');
-  return res.send(JSON.stringify(state, null, 2));
+  return res.send(JSON.stringify(payload, null, 2));
 });

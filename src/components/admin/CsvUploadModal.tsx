@@ -14,9 +14,10 @@ import {
   Check,
   Users,
   Pencil,
+  RefreshCw,
 } from 'lucide-react';
 import { ImportPlayerRow, PlayerRole } from '../../types';
-import { compressImageFile } from '../../utils/imageUtils';
+import { compressImageFile, compressImageDataUri } from '../../utils/imageUtils';
 import { PRESET_PLAYER_AVATARS } from '../../data/presetAvatars';
 import {
   parsePlayerCsv,
@@ -28,7 +29,7 @@ import {
   ImportFieldSelection,
 } from '../../utils/csvPlayers';
 import { PlayerAvatar } from '../PlayerAvatar';
-import { extractNameFromFilename, normalizeNameKey } from '../../utils/photoUtils';
+import { extractNameFromFilename, normalizeNameKey, normalizePhotoValue } from '../../utils/photoUtils';
 
 interface CsvUploadModalProps {
   isOpen: boolean;
@@ -55,6 +56,9 @@ export const CsvUploadModal: React.FC<CsvUploadModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [photoEditKey, setPhotoEditKey] = useState<string | null>(null);
   const [photoUrlDraft, setPhotoUrlDraft] = useState('');
+  const [isFetchingLinks, setIsFetchingLinks] = useState(false);
+  const [fetchProgress, setFetchProgress] = useState<{ done: number; total: number } | null>(null);
+  const [fetchSummaryMsg, setFetchSummaryMsg] = useState('');
   const photoMultiInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -70,6 +74,9 @@ export const CsvUploadModal: React.FC<CsvUploadModalProps> = ({
       setErrorMsg('');
       setPhotoEditKey(null);
       setPhotoUrlDraft('');
+      setIsFetchingLinks(false);
+      setFetchProgress(null);
+      setFetchSummaryMsg('');
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   }, [isOpen]);
@@ -190,6 +197,70 @@ export const CsvUploadModal: React.FC<CsvUploadModalProps> = ({
     if (photoMultiInputRef.current) photoMultiInputRef.current.value = '';
   };
 
+  const externalPhotoRows = rows.filter(
+    (r) => typeof r.photoUrl === 'string' && /^https?:\/\//i.test(r.photoUrl)
+  );
+
+  const handleFetchPhotosFromLinks = async () => {
+    const targets = rows.filter(
+      (r) => typeof r.photoUrl === 'string' && /^https?:\/\//i.test(r.photoUrl)
+    );
+    if (targets.length === 0) return;
+
+    setIsFetchingLinks(true);
+    setErrorMsg('');
+    setFetchSummaryMsg('');
+    setFetchProgress({ done: 0, total: targets.length });
+
+    let embeddedCount = 0;
+    let privateCount = 0;
+    let failedCount = 0;
+    let done = 0;
+
+    const BATCH_SIZE = 4;
+    for (let i = 0; i < targets.length; i += BATCH_SIZE) {
+      const batch = targets.slice(i, i + BATCH_SIZE);
+      await Promise.all(
+        batch.map(async (row) => {
+          try {
+            const res = await fetch('/api/import/fetch-photo', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: row.photoUrl }),
+            });
+            const data = await res.json().catch(() => null);
+            if (res.ok && data?.ok && typeof data.dataUri === 'string') {
+              const compressed = await compressImageDataUri(data.dataUri, 450, 450, 0.84);
+              updateRow(row.key, { photoUrl: compressed });
+              embeddedCount++;
+            } else if (data?.reason === 'private') {
+              privateCount++;
+            } else {
+              failedCount++;
+            }
+          } catch {
+            failedCount++;
+          } finally {
+            done++;
+            setFetchProgress({ done, total: targets.length });
+          }
+        })
+      );
+    }
+
+    const parts: string[] = [`Embedded ${embeddedCount} of ${targets.length} photos directly from links.`];
+    if (privateCount > 0) {
+      parts.push(
+        `${privateCount} Google Drive link(s) are private — in Google Drive, set the Responses upload folder to "Anyone with the link can view" and retry.`
+      );
+    }
+    if (failedCount > 0) {
+      parts.push(`${failedCount} link(s) could not be downloaded.`);
+    }
+    setFetchSummaryMsg(parts.join(' '));
+    setIsFetchingLinks(false);
+  };
+
   const handleImport = async () => {
     const cleaned = rows
       .map((r) => ({ ...r, name: r.name.trim().toUpperCase() }))
@@ -273,7 +344,7 @@ export const CsvUploadModal: React.FC<CsvUploadModalProps> = ({
                   Click to browse a CSV file
                 </span>
                 <span className="text-[11px] font-bold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded-md">
-                  Columns: ID, NAME, ROLE, VILLAGE, BASE PRICE, PHOTO
+                  Supports Google Forms CSV &amp; Google Drive Photo Links automatically!
                 </span>
               </label>
             </div>
@@ -414,6 +485,42 @@ export const CsvUploadModal: React.FC<CsvUploadModalProps> = ({
         {/* ---------------- STEP 2: EDIT TABLE ---------------- */}
         {step === 'edit' && (
           <>
+            {/* Google Forms / Photo Link Auto-Embed Banner */}
+            {(externalPhotoRows.length > 0 || fetchSummaryMsg) && (
+              <div className="px-6 py-3.5 bg-emerald-50 border-b border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="space-y-0.5 text-xs">
+                  <div className="font-['Outfit'] font-black text-emerald-950 flex items-center gap-1.5">
+                    <Link2 className="w-4 h-4 text-emerald-600" />
+                    <span>
+                      {externalPhotoRows.length > 0
+                        ? `${externalPhotoRows.length} Photo Link(s) Detected from CSV / Google Forms`
+                        : 'Photo Links Processed'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-emerald-800">
+                    {fetchSummaryMsg ||
+                      'Fetch & embed photos directly from Google Drive / URL links so they work offline and inside backups without uploading one by one.'}
+                  </p>
+                </div>
+                {externalPhotoRows.length > 0 && (
+                  <button
+                    id="btn-csv-fetch-photo-links"
+                    type="button"
+                    onClick={() => void handleFetchPhotosFromLinks()}
+                    disabled={isFetchingLinks}
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-['Outfit'] font-black text-xs shadow-xs flex items-center gap-1.5 shrink-0 transition-all"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isFetchingLinks ? 'animate-spin' : ''}`} />
+                    <span>
+                      {isFetchingLinks && fetchProgress
+                        ? `Fetching ${fetchProgress.done}/${fetchProgress.total}...`
+                        : `Fetch & Embed ${externalPhotoRows.length} Photos`}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Photo editor panel */}
             {photoRow && (
               <div className="px-6 py-4 bg-indigo-50/60 border-b border-indigo-100 space-y-3">
@@ -432,7 +539,7 @@ export const CsvUploadModal: React.FC<CsvUploadModalProps> = ({
                 <div className="flex flex-wrap items-center gap-4">
                   <div className="w-16 h-16 rounded-xl bg-white border border-slate-200 overflow-hidden flex items-center justify-center shrink-0">
                     {photoRow.photoUrl ? (
-                      <img src={photoRow.photoUrl} alt="preview" className="w-full h-full object-cover" onError={() => updateRow(photoRow.key, { photoUrl: '' })} />
+                      <img src={photoRow.photoUrl} alt="preview" referrerPolicy="no-referrer" className="w-full h-full object-cover" onError={() => updateRow(photoRow.key, { photoUrl: '' })} />
                     ) : (
                       <ImageIcon className="w-6 h-6 text-slate-300" />
                     )}
@@ -486,7 +593,8 @@ export const CsvUploadModal: React.FC<CsvUploadModalProps> = ({
                       type="button"
                       onClick={() => {
                         if (photoUrlDraft.trim()) {
-                          updateRow(photoRow.key, { photoUrl: photoUrlDraft.trim() });
+                          const { photoUrl } = normalizePhotoValue(photoUrlDraft.trim());
+                          updateRow(photoRow.key, { photoUrl: photoUrl || photoUrlDraft.trim() });
                           setPhotoUrlDraft('');
                         }
                       }}

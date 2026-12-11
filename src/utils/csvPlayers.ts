@@ -2,16 +2,18 @@ import { ImportPlayerRow, PlayerRole } from '../types';
 import { normalizePhotoValue } from './photoUtils';
 
 /**
- * Parses raw CSV/text roster data into editable import rows used by the
- * admin bulk-import table. Photos are supported through an optional PHOTO
- * column (image URL); admins can also attach photos manually in the table.
+ * Parses raw CSV/text roster data (including Google Forms CSV exports) into
+ * editable import rows used by the admin bulk-import table.
  *
- * Recognised headers: ID / SR / SR NO, NAME, ROLE, VILLAGE / CITY / TOWN,
- * BASE PRICE / PRICE, PHOTO / PHOTO URL / IMAGE.
- *
- * The admin can also choose which fields to actually import (see
- * ImportFieldSelection). Any field that is switched off is ignored and left
- * empty on the resulting rows.
+ * Recognised headers (including full Google Form questions):
+ * - ID / SR / SR NO / Serial No / Token No
+ * - NAME / Player Name / Full Name / Your Name
+ * - ROLE / Playing Role / Category / Skill
+ * - VILLAGE / City / Town / Location / Hometown / Address
+ * - BASE PRICE / Price / Reserve
+ * - PHOTO / Photo URL / Image / Upload Photo / Passport Photo / Profile Picture
+ * - Automatically ignores Google Forms "Timestamp" column and auto-detects
+ *   Google Drive / http photo URL columns if the question title is custom.
  */
 
 export type ImportFieldKey = 'id' | 'name' | 'role' | 'village' | 'basePrice' | 'photo';
@@ -40,7 +42,7 @@ export const IMPORT_FIELDS: ImportFieldDef[] = [
   { key: 'role', label: 'Role', hint: 'Batsman, Bowler, All-Rounder or Wicket-Keeper' },
   { key: 'village', label: 'Village', hint: 'Home town / village' },
   { key: 'basePrice', label: 'Base Price', hint: 'Starting reserve price' },
-  { key: 'photo', label: 'Photo', hint: 'Image URL from the CSV' },
+  { key: 'photo', label: 'Photo', hint: 'Image or Google Drive link from CSV / Google Forms' },
 ];
 
 export const DEFAULT_IMPORT_FIELDS: ImportFieldSelection = {
@@ -95,11 +97,23 @@ export function normalizeRole(raw?: string): PlayerRole {
   return 'All-Rounder';
 }
 
-const HEADER_TOKENS = [
+const EXACT_HEADER_TOKENS = new Set([
   'id', 'srno', 'sr', 'no', 'slno', 'playerid', 'name', 'playername', 'player',
   'role', 'village', 'city', 'town', 'location', 'price', 'baseprice', 'photo',
-  'photourl', 'image',
-];
+  'photourl', 'image', 'timestamp', 'email', 'emailaddress',
+]);
+
+function looksLikeHeaderRow(lowerCells: string[]): boolean {
+  if (lowerCells.some((h) => EXACT_HEADER_TOKENS.has(h))) return true;
+  // Also match Google Forms full question headers like "Enter your full name", "Upload player photo"
+  const keywordMatches = lowerCells.filter((h) =>
+    /(timestamp|fullname|playername|yourname|playingrole|village|hometown|native|upload.*photo|passport.*photo|profilepic|photolink|photourl|drivelink|baseprice)/.test(
+      h
+    ) ||
+    /\b(name|role|village|photo|image|picture)\b/.test(h)
+  ).length;
+  return keywordMatches >= 2;
+}
 
 export function parsePlayerCsv(
   csvText: string,
@@ -119,19 +133,79 @@ export function parsePlayerCsv(
   let startIndex = 0;
   const firstParts = parseCsvLine(lines[0]);
   const lowerFirst = firstParts.map((p) => p.toLowerCase().replace(/[^a-z0-9]/g, ''));
-  const isHeader = lowerFirst.some((h) => HEADER_TOKENS.includes(h));
+  const isHeader = looksLikeHeaderRow(lowerFirst);
 
   if (isHeader) {
     startIndex = 1;
     lowerFirst.forEach((h, idx) => {
-      if (h === 'id' || h === 'playerid' || h === 'no' || h === 'slno') idCol = idx;
-      else if (h === 'sr' || h === 'srno') srCol = idx;
-      else if (h.includes('name') || h === 'player') nameCol = idx;
-      else if (h.includes('role')) roleCol = idx;
-      else if (h.includes('village') || h.includes('city') || h.includes('town') || h.includes('location')) villageCol = idx;
-      else if (h.includes('price')) priceCol = idx;
-      else if (h.includes('photo') || h.includes('image')) photoCol = idx;
+      // Explicitly skip Google Forms Timestamp / Email / Phone columns
+      if (h === 'timestamp' || h.includes('timestamp') || h.includes('email')) {
+        return;
+      }
+      if (h === 'id' || h === 'playerid' || h === 'no' || h === 'slno' || h === 'serialno' || h === 'serialnumber') {
+        idCol = idx;
+      } else if (h === 'sr' || h === 'srno' || h === 'tokenno' || h === 'token') {
+        srCol = idx;
+      } else if (
+        photoCol === -1 &&
+        (h.includes('photo') ||
+          h.includes('image') ||
+          h.includes('picture') ||
+          h.includes('pic') ||
+          h.includes('avatar') ||
+          h.includes('selfie') ||
+          h.includes('passport') ||
+          h.includes('upload') ||
+          h.includes('drivelink'))
+      ) {
+        photoCol = idx;
+      } else if (
+        nameCol === -1 &&
+        (h.includes('name') || h === 'player') &&
+        !h.includes('village') &&
+        !h.includes('city') &&
+        !h.includes('team')
+      ) {
+        nameCol = idx;
+      } else if (
+        roleCol === -1 &&
+        (h.includes('role') || h.includes('category') || h.includes('skill') || h.includes('position'))
+      ) {
+        roleCol = idx;
+      } else if (
+        villageCol === -1 &&
+        (h.includes('village') ||
+          h.includes('city') ||
+          h.includes('town') ||
+          h.includes('location') ||
+          h.includes('hometown') ||
+          h.includes('native') ||
+          h.includes('taluka') ||
+          h.includes('address') ||
+          h.includes('place'))
+      ) {
+        villageCol = idx;
+      } else if (priceCol === -1 && (h.includes('price') || h.includes('reserve'))) {
+        priceCol = idx;
+      }
     });
+  }
+
+  // Auto-detect a photo URL column from sample data rows if header didn't match (e.g. custom Google Form question)
+  if (photoCol === -1) {
+    const sampleLimit = Math.min(lines.length, startIndex + 10);
+    for (let r = startIndex; r < sampleLimit; r++) {
+      const parts = parseCsvLine(lines[r]);
+      const urlIdx = parts.findIndex((cell) =>
+        /^https?:\/\/(drive\.google\.com|docs\.google\.com|lh3\.googleusercontent\.com|drive\.usercontent\.google\.com|\S+\.(jpg|jpeg|png|webp))/i.test(
+          cell.trim()
+        )
+      );
+      if (urlIdx !== -1 && urlIdx !== nameCol && urlIdx !== roleCol && urlIdx !== villageCol) {
+        photoCol = urlIdx;
+        break;
+      }
+    }
   }
 
   if (nameCol === -1) {

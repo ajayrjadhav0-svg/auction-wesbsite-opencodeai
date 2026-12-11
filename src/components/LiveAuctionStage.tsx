@@ -173,6 +173,7 @@ export const LiveAuctionStage: React.FC = () => {
             <img
               src={currentPlayer.photoUrl || currentPlayer.photo}
               alt={currentPlayer.name}
+              referrerPolicy="no-referrer"
               onError={(e) => {
                 (e.target as HTMLImageElement).src = getDefaultAvatarForRole(currentPlayer.role);
               }}

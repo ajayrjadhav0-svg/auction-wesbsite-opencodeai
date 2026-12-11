@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 
 interface PlayerAvatarProps {
   src?: string;
@@ -14,6 +14,11 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
   alt = '',
 }) => {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
   const initial = name?.trim()?.charAt(0)?.toUpperCase() || '🏏';
 
   if (src && !failed) {
@@ -22,6 +27,7 @@ export const PlayerAvatar: React.FC<PlayerAvatarProps> = ({
         src={src}
         alt={alt}
         className={className}
+        referrerPolicy="no-referrer"
         onError={() => setFailed(true)}
         loading="lazy"
       />

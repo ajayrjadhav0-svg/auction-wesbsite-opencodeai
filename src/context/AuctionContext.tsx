@@ -42,6 +42,17 @@ export interface AdminOtpVerifyResult {
   message: string;
 }
 
+export interface BackupSnapshotInfo {
+  name: string;
+  createdAt: string;
+  sizeBytes: number;
+  tournamentName: string;
+  playersCount: number;
+  teamsCount: number;
+  soldCount: number;
+  transactionsCount: number;
+}
+
 interface AuctionContextType {
   state: FullAuctionState;
   loading: boolean;
@@ -84,6 +95,12 @@ interface AuctionContextType {
     replaceExisting?: boolean
   ) => Promise<{ count: number; message: string } | null>;
   restoreDatabase: (backupData: any) => Promise<boolean>;
+  exportFullBackup: (fileName?: string) => Promise<boolean>;
+  lastBackupAt: string | null;
+  listServerSnapshots: () => Promise<BackupSnapshotInfo[]>;
+  createServerSnapshot: (label?: string) => Promise<BackupSnapshotInfo[] | null>;
+  downloadServerSnapshot: (name: string) => Promise<boolean>;
+  restoreServerSnapshot: (name: string) => Promise<boolean>;
   getViewerShareUrl: () => string;
   requestAdminOtp: (password: string) => Promise<AdminOtpStartResult>;
   verifyAdminOtp: (challengeId: string, code: string) => Promise<AdminOtpVerifyResult>;
@@ -95,6 +112,7 @@ interface AuctionContextType {
 const LOCAL_STORAGE_KEY = 'cricket_auction_state';
 const ROLE_STORAGE_KEY = 'cricket_auction_role';
 const ADMIN_TOKEN_KEY = 'cricket_auction_admin_token';
+const LAST_BACKUP_KEY = 'cricket_auction_last_backup_at';
 /** Password accepted when the Node server is unreachable (static hosting / offline). */
 const LOCAL_ADMIN_PASSWORD = 'admin123';
 
@@ -141,6 +159,13 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [role, setRoleState] = useState<UserRole>('viewer');
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null);
   const [recentSale, setRecentSale] = useState<{ transaction: AuctionTransaction; team: Team | null } | null>(null);
+  const [lastBackupAt, setLastBackupAt] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(LAST_BACKUP_KEY);
+    } catch {
+      return null;
+    }
+  });
   const localChallengesRef = useRef<Map<string, string>>(new Map());
   const prevTxIdsRef = useRef<Set<string>>(new Set());
   const txInitializedRef = useRef<boolean>(false);
@@ -1262,9 +1287,164 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return 0;
   };
 
-  const restoreDatabase = async (backupData: any): Promise<boolean> => {
-    if (!requireAdmin('restore the database')) return false;
+  const markBackupCompleted = () => {
+    const nowIso = new Date().toISOString();
+    setLastBackupAt(nowIso);
     try {
+      localStorage.setItem(LAST_BACKUP_KEY, nowIso);
+    } catch {}
+  };
+
+  const triggerJsonDownload = (jsonText: string, fileName: string) => {
+    const blob = new Blob([jsonText], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.setAttribute('href', url);
+    link.setAttribute('download', fileName.endsWith('.json') ? fileName : `${fileName}.json`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const exportFullBackup = async (customFileName?: string): Promise<boolean> => {
+    const leagueSlug = (stateRef.current?.settings?.tournamentName || 'auction')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || 'auction';
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 16);
+    const clean = (customFileName || `${leagueSlug}-backup-${stamp}`)
+      .replace(/[^a-zA-Z0-9_.-]/g, '')
+      .trim() || 'auction-backup';
+    const fileName = clean.endsWith('.json') ? clean : `${clean}.json`;
+
+    try {
+      const res = await fetch(`/api/export/json?filename=${encodeURIComponent(fileName)}`);
+      if (res.ok) {
+        const text = await res.text();
+        // Verify valid JSON before triggering download
+        const parsed = JSON.parse(text);
+        triggerJsonDownload(text, fileName);
+        markBackupCompleted();
+        const pCount = Array.isArray(parsed?.players) ? parsed.players.length : stateRef.current.players.length;
+        const tCount = Array.isArray(parsed?.teams) ? parsed.teams.length : stateRef.current.teams.length;
+        showNotification('success', `Full backup saved (${pCount} players, ${tCount} teams): ${fileName}`);
+        return true;
+      }
+    } catch {
+      // Fallback to client-side snapshot if server is unreachable
+    }
+
+    try {
+      const cur = stateRef.current;
+      const fallbackPayload = {
+        ...cur,
+        _backupMeta: {
+          exportedAt: new Date().toISOString(),
+          formatVersion: 2,
+          tournamentName: cur.settings?.tournamentName || 'Cricket League Auction',
+          playersCount: cur.players.length,
+          teamsCount: cur.teams.length,
+          soldCount: cur.players.filter((p) => p.status === 'SOLD').length,
+          transactionsCount: cur.transactions.length,
+        },
+      };
+      triggerJsonDownload(JSON.stringify(fallbackPayload, null, 2), fileName);
+      markBackupCompleted();
+      showNotification('success', `Backup downloaded (${cur.players.length} players): ${fileName}`);
+      return true;
+    } catch (err: any) {
+      showNotification('error', 'Failed to export backup: ' + err.message);
+      return false;
+    }
+  };
+
+  const listServerSnapshots = async (): Promise<BackupSnapshotInfo[]> => {
+    try {
+      const res = await fetch('/api/backup/snapshots');
+      if (res.ok) {
+        const data = await res.json();
+        return Array.isArray(data?.snapshots) ? data.snapshots : [];
+      }
+    } catch {}
+    return [];
+  };
+
+  const createServerSnapshot = async (label: string = 'emergency'): Promise<BackupSnapshotInfo[] | null> => {
+    if (!requireAdmin('save a server backup snapshot')) return null;
+    try {
+      const res = await adminApiFetch('/api/backup/snapshot', {
+        method: 'POST',
+        headers: adminAuthHeaders(),
+        body: JSON.stringify({ label }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        markBackupCompleted();
+        showNotification('success', data.message || 'Server backup snapshot saved!');
+        return Array.isArray(data?.snapshots) ? data.snapshots : [];
+      }
+    } catch (err: any) {
+      showNotification('error', 'Failed to save server snapshot: ' + (err?.message || 'Offline'));
+    }
+    return null;
+  };
+
+  const downloadServerSnapshot = async (name: string): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/backup/snapshots/${encodeURIComponent(name)}`);
+      if (!res.ok) {
+        showNotification('error', 'Snapshot file not found on server.');
+        return false;
+      }
+      const text = await res.text();
+      triggerJsonDownload(text, name);
+      markBackupCompleted();
+      showNotification('success', `Downloaded snapshot ${name}`);
+      return true;
+    } catch (err: any) {
+      showNotification('error', 'Failed to download snapshot: ' + err.message);
+      return false;
+    }
+  };
+
+  const restoreServerSnapshot = async (name: string): Promise<boolean> => {
+    if (!requireAdmin('restore a server backup snapshot')) return false;
+    try {
+      suppressSalePopupRef.current = true;
+      const res = await adminApiFetch(`/api/backup/snapshots/${encodeURIComponent(name)}/restore`, {
+        method: 'POST',
+        headers: adminAuthHeaders(),
+      });
+      const data = await res.json();
+      if (res.ok && data?.state) {
+        updateStateAndPersist(data.state);
+        showNotification('success', data.message || `Restored snapshot ${name}!`);
+        return true;
+      }
+      showNotification('error', data?.message || 'Failed to restore snapshot.');
+      return false;
+    } catch (err: any) {
+      showNotification('error', 'Failed to restore snapshot: ' + err.message);
+      return false;
+    }
+  };
+
+  const restoreDatabase = async (rawBackup: any): Promise<boolean> => {
+    if (!requireAdmin('restore the database')) return false;
+    const backupData = rawBackup?.data && Array.isArray(rawBackup.data.players)
+      ? rawBackup.data
+      : rawBackup?.state && Array.isArray(rawBackup.state.players)
+      ? rawBackup.state
+      : rawBackup;
+
+    if (!backupData || !Array.isArray(backupData.players) || !Array.isArray(backupData.teams)) {
+      showNotification('error', 'Invalid backup file: missing players or teams list.');
+      return false;
+    }
+
+    try {
+      suppressSalePopupRef.current = true;
       const res = await adminApiFetch('/api/restore/json', {
         method: 'POST',
         headers: adminAuthHeaders(),
@@ -1274,16 +1454,39 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         const data = await res.json();
         if (data.state) {
           updateStateAndPersist(data.state);
-          showNotification('success', data.message);
+          showNotification('success', data.message || 'Database restored from backup!');
           return true;
         }
       }
-      const errData = await res.json();
+      const errData = await res.json().catch(() => ({}));
       showNotification('error', errData.message || 'Restore failed.');
       return false;
     } catch (err: any) {
-      showNotification('error', 'Restore failed: ' + err.message);
-      return false;
+      // Offline / static fallback: restore directly in local browser state
+      try {
+        const settings = backupData.settings || stateRef.current.settings;
+        const { updatedTeams, summary } = recalculateAllTeams(backupData.teams, backupData.players, settings);
+        const restoredState: FullAuctionState = {
+          settings,
+          teams: updatedTeams,
+          players: backupData.players,
+          transactions: Array.isArray(backupData.transactions) ? backupData.transactions : [],
+          bidding: backupData.bidding || {
+            currentPlayerId: 0,
+            currentBid: settings?.defaultReservePrice || 500,
+            selectedTeamId: updatedTeams[0]?.id || null,
+            isActive: false,
+            bidHistory: [],
+          },
+          summary,
+        };
+        updateStateAndPersist(restoredState);
+        showNotification('success', `Restored ${restoredState.players.length} players locally (offline mode).`);
+        return true;
+      } catch {
+        showNotification('error', 'Restore failed: ' + err.message);
+        return false;
+      }
     }
   };
 
@@ -1435,6 +1638,12 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         importCSV,
         importPlayerRows,
         restoreDatabase,
+        exportFullBackup,
+        lastBackupAt,
+        listServerSnapshots,
+        createServerSnapshot,
+        downloadServerSnapshot,
+        restoreServerSnapshot,
         getViewerShareUrl,
         requestAdminOtp,
         verifyAdminOtp,
