@@ -1,4 +1,4 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Trophy,
   Shield,
@@ -20,10 +20,6 @@ import {
   getTeamStatusBadge,
 } from '../utils/formatters';
 
-const AuctionExportModal = lazy(() =>
-  import('./AuctionExportModal').then((m) => ({ default: m.AuctionExportModal }))
-);
-
 interface TeamSquadsViewProps {
   initialTeamId?: string;
 }
@@ -31,8 +27,8 @@ interface TeamSquadsViewProps {
 export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
   initialTeamId,
 }) => {
-  const { state } = useAuction();
-  const [isExportOpen, setIsExportOpen] = useState(false);
+  const { state, showNotification } = useAuction();
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   const teams = state?.teams || [];
   const defaultId = initialTeamId || teams[0]?.id || '';
@@ -60,17 +56,29 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
     window.print();
   };
 
+  const handleShareSquadPdf = async () => {
+    setIsGeneratingPdf(true);
+    try {
+      const { downloadOrShareAuctionPdf } = await import('../utils/pdfExport');
+      const res = await downloadOrShareAuctionPdf(
+        state,
+        { type: 'single_team', teamId: currentTeam.id },
+        'share'
+      );
+      if (res.outcome === 'shared') {
+        showNotification('success', `Shared ${currentTeam.name} squad PDF!`);
+      } else if (res.outcome === 'downloaded') {
+        showNotification('success', `Saved ${res.fileName} — attach it directly in WhatsApp or Email!`);
+      }
+    } catch (err: any) {
+      showNotification('error', 'Failed to generate squad PDF: ' + (err?.message || 'Error'));
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
+
   return (
     <div className="space-y-6 pb-12 max-w-7xl mx-auto">
-      {isExportOpen && (
-        <Suspense fallback={null}>
-          <AuctionExportModal
-            isOpen={isExportOpen}
-            onClose={() => setIsExportOpen(false)}
-          />
-        </Suspense>
-      )}
-
       {/* Team Dropdown Selector */}
       <div className="p-4 rounded-2xl bg-white border border-slate-200 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -170,11 +178,14 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
             </div>
 
             <button
-              onClick={() => setIsExportOpen(true)}
-              className="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 font-semibold flex items-center gap-1.5 transition-colors"
+              type="button"
+              onClick={() => void handleShareSquadPdf()}
+              disabled={isGeneratingPdf}
+              className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-semibold flex items-center gap-1.5 transition-colors shadow-2xs"
+              title="Download or Share this team's formatted squad PDF"
             >
-              <Share2 className="w-4 h-4 text-indigo-600" />
-              <span>Share / Excel</span>
+              <Share2 className="w-4 h-4" />
+              <span>{isGeneratingPdf ? 'Preparing PDF...' : 'Share Squad PDF'}</span>
             </button>
 
             <button

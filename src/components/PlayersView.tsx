@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef, useEffect, Suspense, lazy } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Users,
   Search,
@@ -12,7 +12,6 @@ import {
   Download,
   Shield,
   Eye,
-  Share2,
   Camera,
   Upload,
   Sparkles,
@@ -31,10 +30,6 @@ import { EditPlayerModal } from './admin/EditPlayerModal';
 import { ImageCropModal } from './ImageCropModal';
 import { compressImageFile } from '../utils/imageUtils';
 import { PRESET_PLAYER_AVATARS, getDefaultAvatarForRole } from '../data/presetAvatars';
-
-const AuctionExportModal = lazy(() =>
-  import('./AuctionExportModal').then((m) => ({ default: m.AuctionExportModal }))
-);
 
 const PLAYERS_PAGE_SIZE = 40;
 
@@ -68,7 +63,6 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
 
   // Modals state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [editingPlayer, setEditingPlayer] = useState<Player | null>(null);
   const [deletingPlayer, setDeletingPlayer] = useState<Player | null>(null);
   const [confirmEditPlayer, setConfirmEditPlayer] = useState<Player | null>(null);
@@ -216,15 +210,6 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setIsExportModalOpen(true)}
-            id="btn-players-export-modal"
-            className="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
-          >
-            <Share2 className="w-4 h-4 text-indigo-600" />
-            <span className="hidden sm:inline">Print / Share</span>
-          </button>
-
           <a
             href="/api/export/csv"
             download="players_roster.csv"
@@ -246,15 +231,6 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
           )}
         </div>
       </div>
-
-      {isExportModalOpen && (
-        <Suspense fallback={null}>
-          <AuctionExportModal
-            isOpen={isExportModalOpen}
-            onClose={() => setIsExportModalOpen(false)}
-          />
-        </Suspense>
-      )}
 
       {/* Filter Controls Bar */}
       <div className="p-4 rounded-2xl bg-white border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs shadow-2xs">

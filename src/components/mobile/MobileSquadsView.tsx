@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { RotateCcw, ChevronDown } from 'lucide-react';
+import { RotateCcw, ChevronDown, Share2 } from 'lucide-react';
 import { useAuction } from '../../context/AuctionContext';
 import { formatPoints } from '../../utils/formatters';
 import { PlayerAvatar } from '../PlayerAvatar';
@@ -10,12 +10,13 @@ interface MobileSquadsViewProps {
 
 /** Mobile squad roster — dropdown selector to pick a team, then a simple roster list. */
 export const MobileSquadsView: React.FC<MobileSquadsViewProps> = ({ initialTeamId }) => {
-  const { state, role, reopenPlayer } = useAuction();
+  const { state, role, reopenPlayer, showNotification } = useAuction();
   const teams = state?.teams || [];
   const players = state?.players || [];
   const maxSquad = state?.settings?.maxSquadSize ?? 15;
 
   const [selectedId, setSelectedId] = useState<string>(initialTeamId || teams[0]?.id || '');
+  const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   useEffect(() => {
     if (initialTeamId) {
@@ -30,6 +31,27 @@ export const MobileSquadsView: React.FC<MobileSquadsViewProps> = ({ initialTeamI
   }
 
   const squad = players.filter((p) => p.soldToTeamId === team.id);
+
+  const handleSharePdf = async () => {
+    setIsGeneratingPdf(true);
+    try {
+      const { downloadOrShareAuctionPdf } = await import('../../utils/pdfExport');
+      const res = await downloadOrShareAuctionPdf(
+        state,
+        { type: 'single_team', teamId: team.id },
+        'share'
+      );
+      if (res.outcome === 'shared') {
+        showNotification('success', `Shared ${team.name} squad PDF!`);
+      } else if (res.outcome === 'downloaded') {
+        showNotification('success', `Saved ${res.fileName} — attach it in WhatsApp!`);
+      }
+    } catch (err: any) {
+      showNotification('error', 'Failed to create PDF: ' + (err?.message || 'Error'));
+    } finally {
+      setIsGeneratingPdf(false);
+    }
+  };
 
   return (
     <div className="space-y-3">
@@ -65,13 +87,22 @@ export const MobileSquadsView: React.FC<MobileSquadsViewProps> = ({ initialTeamI
       </div>
 
       {/* Team budget header */}
-      <div className="px-4 py-3 rounded-2xl bg-white border border-slate-200 flex items-center justify-between">
+      <div className="px-4 py-3 rounded-2xl bg-white border border-slate-200 flex items-center justify-between gap-2">
         <div>
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Squad</p>
           <p className="font-['Outfit'] font-black text-lg text-slate-900 leading-tight">
             {squad.length} <span className="text-sm text-slate-400">/ {maxSquad}</span>
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => void handleSharePdf()}
+          disabled={isGeneratingPdf}
+          className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center gap-1.5 min-h-[40px]"
+        >
+          <Share2 className="w-3.5 h-3.5" />
+          <span>{isGeneratingPdf ? 'PDF...' : 'Share PDF'}</span>
+        </button>
         <div className="text-right">
           <p className="text-[10px] font-black text-slate-400 uppercase tracking-wider">Remaining</p>
           <p className="font-['Outfit'] font-black text-lg text-emerald-600 leading-tight">

@@ -14,14 +14,15 @@ import {
   MapPin,
   ExternalLink,
   FileCode,
+  FileText,
   Smartphone,
   Database,
   Archive,
-  Save,
 } from 'lucide-react';
 import { useAuction } from '../context/AuctionContext';
 import { formatPoints, formatINR } from '../utils/formatters';
 import { generateClientStandaloneHTML } from '../utils/generateHTMLReport';
+import type { PdfReportType } from '../utils/pdfExport';
 
 interface AuctionExportModalProps {
   isOpen: boolean;
@@ -38,8 +39,9 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
   const [activeTab, setActiveTab] = useState<'options' | 'print-preview'>('options');
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [isInstalled, setIsInstalled] = useState(false);
-  const [targetFileName, setTargetFileName] = useState('myauctionkpl');
-  const [isSavingServer, setIsSavingServer] = useState(false);
+  const [busyPdfKey, setBusyPdfKey] = useState<string | null>(null);
+  const [selectedPdfTeamId, setSelectedPdfTeamId] = useState<string>('ALL');
+  const targetFileName = 'myauctionkpl';
 
   useEffect(() => {
     const handleBeforeInstall = (e: any) => {
@@ -146,10 +148,35 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
     }
   };
 
-  const handleSaveToServerOnly = async () => {
-    setIsSavingServer(true);
-    await saveFileAs(cleanFileName);
-    setIsSavingServer(false);
+  const handlePdfAction = async (
+    type: PdfReportType,
+    mode: 'download' | 'share',
+    teamId?: string
+  ) => {
+    const key = `${type}_${mode}`;
+    setBusyPdfKey(key);
+    try {
+      const { downloadOrShareAuctionPdf } = await import('../utils/pdfExport');
+      const res = await downloadOrShareAuctionPdf(
+        state,
+        { type, teamId, fileNamePrefix: cleanFileName },
+        mode
+      );
+      if (res.outcome === 'shared') {
+        showNotification('success', `Shared ${res.fileName}!`);
+      } else if (res.outcome === 'downloaded') {
+        showNotification(
+          'success',
+          mode === 'share'
+            ? `Saved ${res.fileName} — attach it directly in WhatsApp or Email!`
+            : `Downloaded ${res.fileName}!`
+        );
+      }
+    } catch (err: any) {
+      showNotification('error', 'Failed to generate PDF: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setBusyPdfKey(null);
+    }
   };
 
   // Generate plain-text summary for sharing (WhatsApp, Telegram, Notes)
@@ -347,67 +374,6 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-6 print:overflow-visible print:p-0">
           {activeTab === 'options' ? (
             <div className="space-y-6">
-              {/* PRIMARY ACTION: Save File As myauctionkpl */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-slate-900 text-white shadow-md border border-slate-800 space-y-3.5">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-12 h-12 rounded-xl bg-emerald-500/20 border border-emerald-500/30 text-emerald-400 flex items-center justify-center shrink-0 shadow-inner">
-                      <Database className="w-6 h-6" />
-                    </div>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h3 className="font-['Outfit'] font-black text-base text-white tracking-wide">
-                          SAVE FILE AS
-                        </h3>
-                        <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                          {cleanFileName}.json
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-300 mt-0.5">
-                        Save and export your complete auction database, rosters, and ledger under a custom file name.
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* File Name Controls */}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="relative">
-                      <input
-                        type="text"
-                        id="input-save-filename"
-                        value={targetFileName}
-                        onChange={(e) => setTargetFileName(e.target.value)}
-                        placeholder="myauctionkpl"
-                        className="px-3 py-2 rounded-xl bg-slate-800 border border-slate-700 text-white font-mono text-xs focus:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-emerald-400 w-36 sm:w-44 pr-10"
-                      />
-                      <span className="absolute right-2.5 top-2.5 text-[10px] font-mono text-slate-400 pointer-events-none">
-                        .json
-                      </span>
-                    </div>
-
-                    <button
-                      onClick={handleDownloadJSON}
-                      id="btn-save-and-download-myauctionkpl"
-                      className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-['Outfit'] font-black text-xs flex items-center gap-1.5 shadow-md shadow-emerald-500/20 active:scale-95 transition-all shrink-0"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span>SAVE & DOWNLOAD ({cleanFileName}.json)</span>
-                    </button>
-
-                    <button
-                      onClick={handleSaveToServerOnly}
-                      disabled={isSavingServer}
-                      id="btn-save-server-only"
-                      className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-['Outfit'] font-bold text-xs flex items-center gap-1.5 border border-slate-700 active:scale-95 transition-all shrink-0"
-                      title="Save to server disk without triggering browser download"
-                    >
-                      <Save className="w-3.5 h-3.5 text-indigo-400" />
-                      <span>{isSavingServer ? 'Saving...' : 'Save to Server'}</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
               {/* Quick Action Bar for Instant Print / PDF */}
               <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-indigo-50 to-blue-50 border border-indigo-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-3.5">
@@ -432,6 +398,192 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
                   <Printer className="w-4 h-4" />
                   <span>PRINT / SAVE AS PDF</span>
                 </button>
+              </div>
+
+              {/* Formatted PDF Reports (Download & Share) */}
+              <div>
+                <h3 className="font-['Outfit'] font-bold text-xs text-slate-500 uppercase tracking-wider mb-3 flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-rose-600" />
+                  <span>FORMATTED PDF REPORTS (DOWNLOAD &amp; SHARE FILE)</span>
+                </h3>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* PDF Card 1: Team Squads */}
+                  <div className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-indigo-300 hover:shadow-sm transition-all flex flex-col justify-between space-y-3">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="font-['Outfit'] font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                          <Trophy className="w-4 h-4 text-indigo-600" />
+                          <span>Team Squads PDF</span>
+                        </h4>
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 uppercase">
+                          PDF
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        Formatted purse summary &amp; player roster tables for all teams or one selected team.
+                      </p>
+                      <select
+                        value={selectedPdfTeamId}
+                        onChange={(e) => setSelectedPdfTeamId(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="ALL">All Teams ({teams.length} Teams)</option>
+                        {teams.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            Only {t.name} ({t.totalPlayers}/{settings.maxSquadSize})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyPdfKey !== null}
+                        onClick={() =>
+                          void handlePdfAction(
+                            selectedPdfTeamId === 'ALL' ? 'team_squads' : 'single_team',
+                            'download',
+                            selectedPdfTeamId === 'ALL' ? undefined : selectedPdfTeamId
+                          )
+                        }
+                        className="flex-1 py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Download PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyPdfKey !== null}
+                        onClick={() =>
+                          void handlePdfAction(
+                            selectedPdfTeamId === 'ALL' ? 'team_squads' : 'single_team',
+                            'share',
+                            selectedPdfTeamId === 'ALL' ? undefined : selectedPdfTeamId
+                          )
+                        }
+                        className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Share PDF</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* PDF Card 2: Auction History */}
+                  <div className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-indigo-300 hover:shadow-sm transition-all flex flex-col justify-between space-y-3">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <h4 className="font-['Outfit'] font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                          <Coins className="w-4 h-4 text-amber-600" />
+                          <span>Auction History PDF</span>
+                        </h4>
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 uppercase">
+                          PDF
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        Chronological audit ledger of all {transactions.length} sold players, timestamps, teams, prices &amp; fees.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyPdfKey !== null}
+                        onClick={() => void handlePdfAction('auction_history', 'download')}
+                        className="flex-1 py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Download PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyPdfKey !== null}
+                        onClick={() => void handlePdfAction('auction_history', 'share')}
+                        className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Share PDF</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* PDF Card 3: Player List */}
+                  <div className="p-4 rounded-2xl bg-white border border-slate-200 hover:border-indigo-300 hover:shadow-sm transition-all flex flex-col justify-between space-y-3">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <h4 className="font-['Outfit'] font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                          <Users className="w-4 h-4 text-indigo-600" />
+                          <span>Player List PDF</span>
+                        </h4>
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 uppercase">
+                          PDF
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        Complete roster of all {players.length} players with Sr No, Code, Role, Village, Status &amp; Sold Team.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyPdfKey !== null}
+                        onClick={() => void handlePdfAction('players_list', 'download')}
+                        className="flex-1 py-2 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Download PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyPdfKey !== null}
+                        onClick={() => void handlePdfAction('players_list', 'share')}
+                        className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Share PDF</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* PDF Card 4: Complete All-in-One Report */}
+                  <div className="p-4 rounded-2xl bg-indigo-50/60 border border-indigo-200 hover:border-indigo-400 hover:shadow-sm transition-all flex flex-col justify-between space-y-3">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <h4 className="font-['Outfit'] font-bold text-indigo-950 text-sm flex items-center gap-1.5">
+                          <FileText className="w-4 h-4 text-indigo-600" />
+                          <span>Complete Auction PDF</span>
+                        </h4>
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-indigo-600 text-white uppercase">
+                          All-in-One
+                        </span>
+                      </div>
+                      <p className="text-xs text-indigo-900/80">
+                        Full official tournament book: Budgets + All Squads + Auction History + Player Pool in one PDF.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={busyPdfKey !== null}
+                        onClick={() => void handlePdfAction('full_report', 'download')}
+                        className="flex-1 py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Download PDF</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyPdfKey !== null}
+                        onClick={() => void handlePdfAction('full_report', 'share')}
+                        className="py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Share PDF</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* Excel / CSV Downloads Section */}

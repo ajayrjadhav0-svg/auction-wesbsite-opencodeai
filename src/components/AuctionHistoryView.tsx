@@ -1,4 +1,4 @@
-import React, { useState, useMemo, Suspense, lazy } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   History,
   Search,
@@ -8,7 +8,6 @@ import {
   Clock,
   Filter,
   ArrowUpDown,
-  Share2,
 } from 'lucide-react';
 import { useAuction } from '../context/AuctionContext';
 import { AuctionTransaction } from '../types';
@@ -19,10 +18,6 @@ import {
   getRoleBadgeStyle,
 } from '../utils/formatters';
 
-const AuctionExportModal = lazy(() =>
-  import('./AuctionExportModal').then((m) => ({ default: m.AuctionExportModal }))
-);
-
 export const AuctionHistoryView: React.FC = () => {
   const { state, role, reopenPlayer } = useAuction();
 
@@ -30,7 +25,6 @@ export const AuctionHistoryView: React.FC = () => {
   const [teamFilter, setTeamFilter] = useState('ALL');
   const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
   const [rollbackPlayerId, setRollbackPlayerId] = useState<number | null>(null);
-  const [isExportOpen, setIsExportOpen] = useState(false);
 
   const transactions = state?.transactions || [];
   const teams = state?.teams || [];
@@ -68,15 +62,6 @@ export const AuctionHistoryView: React.FC = () => {
 
   return (
     <div className="space-y-5 pb-12 max-w-7xl mx-auto">
-      {isExportOpen && (
-        <Suspense fallback={null}>
-          <AuctionExportModal
-            isOpen={isExportOpen}
-            onClose={() => setIsExportOpen(false)}
-          />
-        </Suspense>
-      )}
-
       {/* Header & Export */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 md:p-5 rounded-2xl bg-white border border-slate-200 shadow-sm">
         <div>
@@ -89,24 +74,14 @@ export const AuctionHistoryView: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setIsExportOpen(true)}
-            className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
-          >
-            <Share2 className="w-4 h-4 text-indigo-600" />
-            <span>Print / PDF / Excel</span>
-          </button>
-
-          <a
-            href="/api/export/csv?type=history"
-            download="auction_ledger.csv"
-            className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-['Outfit'] font-bold text-xs flex items-center gap-1.5 shadow-xs active:scale-95 transition-all self-start sm:self-auto"
-          >
-            <Download className="w-4 h-4 text-indigo-400" />
-            <span>EXPORT CSV</span>
-          </a>
-        </div>
+        <a
+          href="/api/export/csv?type=history"
+          download="auction_ledger.csv"
+          className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-['Outfit'] font-bold text-xs flex items-center gap-1.5 shadow-xs active:scale-95 transition-all self-start sm:self-auto"
+        >
+          <Download className="w-4 h-4 text-indigo-400" />
+          <span>EXPORT CSV</span>
+        </a>
       </div>
 
       {/* Filter Toolbar */}
