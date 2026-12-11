@@ -65,6 +65,7 @@ export interface LiveBiddingState {
 export interface TournamentSettings {
   tournamentName: string;
   tournamentLogo?: string;
+  sponsorText?: string;
   maxSquadSize: number;
   maxAuctionPlayers: number;
   iconPlayersCount: number;

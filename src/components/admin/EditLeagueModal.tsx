@@ -15,8 +15,9 @@ interface EditLeagueModalProps {
   isOpen: boolean;
   currentName: string;
   currentLogo?: string;
+  currentSponsorText?: string;
   onClose: () => void;
-  onSave: (name: string, logo: string | undefined) => Promise<void>;
+  onSave: (name: string, logo: string | undefined, sponsorText: string | undefined) => Promise<void>;
 }
 
 // Preset League Emblems (SVG Data URIs or clean SVG symbols)
@@ -63,11 +64,13 @@ export const EditLeagueModal: React.FC<EditLeagueModalProps> = ({
   isOpen,
   currentName,
   currentLogo,
+  currentSponsorText,
   onClose,
   onSave,
 }) => {
   const [leagueName, setLeagueName] = useState(currentName || '');
   const [leagueLogo, setLeagueLogo] = useState<string>(currentLogo || '');
+  const [sponsorText, setSponsorText] = useState<string>(currentSponsorText || '');
   const [logoMode, setLogoMode] = useState<'upload' | 'url' | 'presets'>('presets');
   const [urlInput, setUrlInput] = useState('');
   const [isSaving, setIsSaving] = useState(false);
@@ -80,11 +83,12 @@ export const EditLeagueModal: React.FC<EditLeagueModalProps> = ({
     if (isOpen) {
       setLeagueName(currentName || '');
       setLeagueLogo(currentLogo || '');
+      setSponsorText(currentSponsorText || '');
       setUrlInput('');
       setUploadError(null);
       setIsSaving(false);
     }
-  }, [isOpen, currentName, currentLogo]);
+  }, [isOpen, currentName, currentLogo, currentSponsorText]);
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     setUploadError(null);
@@ -135,7 +139,7 @@ export const EditLeagueModal: React.FC<EditLeagueModalProps> = ({
     }
     setIsSaving(true);
     try {
-      await onSave(leagueName.trim(), leagueLogo.trim() || undefined);
+      await onSave(leagueName.trim(), leagueLogo.trim() || undefined, sponsorText.trim() || undefined);
       onClose();
     } finally {
       setIsSaving(false);
@@ -187,6 +191,23 @@ export const EditLeagueModal: React.FC<EditLeagueModalProps> = ({
             />
             <p className="text-[11px] text-slate-500">
               Shown in navigation headers, live broadcast screens, and player self-registration.
+            </p>
+          </div>
+
+          {/* Sponsor / Big Stage Banner Text */}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+              Sponsor / Stage Banner Text (Optional)
+            </label>
+            <input
+              type="text"
+              value={sponsorText}
+              onChange={(e) => setSponsorText(e.target.value)}
+              placeholder="e.g. Title Sponsor: ABC Developers • Powered by KPL Committee"
+              className="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 text-xs font-semibold text-slate-900 bg-white shadow-2xs"
+            />
+            <p className="text-[11px] text-slate-500">
+              Displayed across the Big Stage projector screen (?view=stage) during the live auction.
             </p>
           </div>
 

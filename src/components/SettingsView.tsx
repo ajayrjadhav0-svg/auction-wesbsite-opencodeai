@@ -253,11 +253,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onSelectNav }) => {
         isOpen={isEditLeagueOpen}
         currentName={settings.tournamentName}
         currentLogo={settings.tournamentLogo}
+        currentSponsorText={settings.sponsorText}
         onClose={() => setIsEditLeagueOpen(false)}
-        onSave={async (name, logo) => {
+        onSave={async (name, logo, sponsorText) => {
           await updateSettings({
             tournamentName: name,
             tournamentLogo: logo,
+            sponsorText: sponsorText || '',
           });
           showNotification('success', `League branding updated to "${name}"!`);
         }}

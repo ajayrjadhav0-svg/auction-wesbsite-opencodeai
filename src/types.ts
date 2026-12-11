@@ -66,6 +66,7 @@ export type UserRole = 'admin' | 'viewer';
 export interface TournamentSettings {
   tournamentName: string;
   tournamentLogo?: string;
+  sponsorText?: string;
   maxSquadSize: number;
   maxAuctionPlayers: number;
   iconPlayersCount: number;

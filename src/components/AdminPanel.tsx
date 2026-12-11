@@ -106,6 +106,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
   const [teamToEdit, setTeamToEdit] = useState<Team | null>(null);
   const [teamToViewSquad, setTeamToViewSquad] = useState<Team | null>(null);
   const [isSubmittingSale, setIsSubmittingSale] = useState(false);
+  const [isUndoingLastSale, setIsUndoingLastSale] = useState(false);
 
   // Available & Unsold players search/filter state
   const [availableSearch, setAvailableSearch] = useState('');
@@ -230,6 +231,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
     setCopiedRegLink(true);
     showNotification('success', 'Player self-registration link copied to clipboard!');
     setTimeout(() => setCopiedRegLink(false), 3000);
+  };
+
+  const lastTransaction = state.transactions?.[0] || null;
+
+  const handleUndoLastSale = async () => {
+    if (!lastTransaction || isUndoingLastSale) return;
+    const confirmed = window.confirm(
+      `Undo last sale?\n\n#${lastTransaction.auctionOrder} ${lastTransaction.playerName} → ${lastTransaction.teamName} (${formatPoints(lastTransaction.soldPrice)} pts)\n\nThis will refund the team's points and put ${lastTransaction.playerName} back into the auction pool.`
+    );
+    if (!confirmed) return;
+
+    setIsUndoingLastSale(true);
+    try {
+      const ok = await reopenPlayer(lastTransaction.playerId);
+      if (ok) {
+        await selectAuctionPlayer(lastTransaction.playerId);
+        setPlayerInput(String(lastTransaction.playerId));
+        setSellAmountInput(state.settings.defaultReservePrice || 500);
+      }
+    } finally {
+      setIsUndoingLastSale(false);
+    }
   };
 
   const handleEnterPlayerToHammer = async (playerToEnter?: Player) => {
@@ -752,6 +775,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
                 <span>MARK AS UNSOLD</span>
               </button>
             </div>
+
+            {lastTransaction && (
+              <div className="p-3 rounded-2xl bg-rose-50/70 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs">
+                <div className="min-w-0">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-rose-700 block">
+                    Last Sale Logged
+                  </span>
+                  <span className="font-bold text-slate-900 truncate block">
+                    #{lastTransaction.auctionOrder} {lastTransaction.playerName} → {lastTransaction.teamName}{' '}
+                    <span className="font-mono text-emerald-700">({formatPoints(lastTransaction.soldPrice)} pts)</span>
+                  </span>
+                </div>
+                <button
+                  id="btn-admin-undo-last-sale"
+                  type="button"
+                  onClick={() => void handleUndoLastSale()}
+                  disabled={isUndoingLastSale}
+                  className="px-3.5 py-2 rounded-xl bg-white hover:bg-rose-600 hover:text-white border border-rose-300 text-rose-700 font-['Outfit'] font-black text-xs flex items-center justify-center gap-1.5 shadow-2xs transition-colors shrink-0 disabled:opacity-50"
+                >
+                  <RotateCcw className={`w-3.5 h-3.5 ${isUndoingLastSale ? 'animate-spin' : ''}`} />
+                  <span>{isUndoingLastSale ? 'Undoing...' : 'Undo Last Sale'}</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1573,11 +1620,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
         isOpen={isEditLeagueOpen}
         currentName={state.settings.tournamentName}
         currentLogo={state.settings.tournamentLogo}
+        currentSponsorText={state.settings.sponsorText}
         onClose={() => setIsEditLeagueOpen(false)}
-        onSave={async (name, logo) => {
+        onSave={async (name, logo, sponsorText) => {
           await updateSettings({
             tournamentName: name,
             tournamentLogo: logo,
+            sponsorText: sponsorText || '',
           });
           showNotification('success', `League branding updated to "${name}"!`);
         }}
