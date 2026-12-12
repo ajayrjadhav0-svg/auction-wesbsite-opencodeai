@@ -1,5 +1,5 @@
 // Service Worker for My Cricket League Auction PWA
-const CACHE_NAME = 'cricket-auction-v1';
+const CACHE_NAME = 'cricket-auction-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

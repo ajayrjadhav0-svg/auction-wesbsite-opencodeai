@@ -18,6 +18,7 @@ import {
   Image as ImageIcon,
   Trash2,
   Link as LinkIcon,
+  Download,
 } from 'lucide-react';
 import { useAuction } from '../context/AuctionContext';
 import { PlayerRole } from '../types';
@@ -200,6 +201,28 @@ export const PlayerRegistrationView: React.FC<PlayerRegistrationViewProps> = ({
     const text = `🏏 *${tournamentName.toUpperCase()} - PLAYER REGISTRATION OPEN*\n\nAll players are requested to register for the official auction pool.\n\n📝 *Register yourself here:*\n${registrationLink}\n\n⚠️ *Note:* Name must be in CAPITAL ENGLISH LETTERS with SURNAME AT LAST (e.g. ROHIT SHARMA).`;
     const encoded = encodeURIComponent(text);
     window.open(`https://api.whatsapp.com/send?text=${encoded}`, '_blank');
+  };
+
+  const handleExportPlayersCSV = () => {
+    const players = state?.players || [];
+    const header = ['SR No', 'Name', 'Role', 'Village'];
+    const escape = (value: string | number) => {
+      const str = String(value ?? '');
+      return /[",\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    };
+    const rows = [...players]
+      .sort((a, b) => (a.srNo || a.id) - (b.srNo || b.id))
+      .map((p) => [p.srNo || p.id, p.name, p.role, p.village || '']);
+    const csv = [header, ...rows].map((row) => row.map(escape).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${(state?.settings?.tournamentName || 'auction').replace(/[^a-z0-9]+/gi, '_').toLowerCase()}_registered_players.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {

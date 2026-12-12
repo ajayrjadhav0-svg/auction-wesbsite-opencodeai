@@ -13,14 +13,6 @@ export default defineConfig(() => {
     },
     build: {
       chunkSizeWarningLimit: 1500,
-      rollupOptions: {
-        output: {
-          manualChunks: {
-            charts: ['recharts'],
-            icons: ['lucide-react'],
-          },
-        },
-      },
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.

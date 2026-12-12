@@ -6,6 +6,7 @@ import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
 import { MobileShell } from './components/mobile/MobileShell';
 import { MobileViewRouter } from './components/mobile/MobileViewRouter';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import {
   LayoutDashboard,
   Gavel,
@@ -122,9 +123,11 @@ function AuctionAppContent() {
 
   if (isStageView) {
     return (
-      <Suspense fallback={<ViewFallback />}>
-        <LiveAuctionStage />
-      </Suspense>
+      <ErrorBoundary>
+        <Suspense fallback={<ViewFallback />}>
+          <LiveAuctionStage />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
@@ -145,13 +148,15 @@ function AuctionAppContent() {
   if (layout === 'mobile') {
     return (
       <MobileShell activeNav={activeNav} onSelectNav={setActiveNav}>
-        <MobileViewRouter
-          activeNav={activeNav}
-          onSelectNav={setActiveNav}
-          onSelectTeamForSquad={handleSelectTeamForSquad}
-          selectedSquadTeamId={selectedSquadTeamId}
-          defaultTeamId={defaultTeamId}
-        />
+        <ErrorBoundary key={activeNav} onResetView={() => setActiveNav('dashboard')}>
+          <MobileViewRouter
+            activeNav={activeNav}
+            onSelectNav={setActiveNav}
+            onSelectTeamForSquad={handleSelectTeamForSquad}
+            selectedSquadTeamId={selectedSquadTeamId}
+            defaultTeamId={defaultTeamId}
+          />
+        </ErrorBoundary>
       </MobileShell>
     );
   }
@@ -177,7 +182,8 @@ function AuctionAppContent() {
 
         {/* View Router */}
         <main className="flex-1 p-3.5 sm:p-5 md:p-6 pb-20 lg:pb-8 max-w-7xl w-full mx-auto">
-          <Suspense fallback={<ViewFallback />}>
+          <ErrorBoundary key={activeNav} onResetView={() => setActiveNav('dashboard')}>
+            <Suspense fallback={<ViewFallback />}>
             {activeNav === 'dashboard' && (
               <DashboardView
                 onNavigate={setActiveNav}
@@ -221,7 +227,8 @@ function AuctionAppContent() {
             {activeNav === 'analytics' && <AnalyticsView />}
 
             {activeNav === 'settings' && <SettingsView onSelectNav={setActiveNav} />}
-          </Suspense>
+            </Suspense>
+          </ErrorBoundary>
         </main>
 
         {/* Bottom Quick Navigation Bar (desktop layout on narrow screens only) */}
@@ -299,10 +306,12 @@ function AuctionAppContent() {
 
 export default function App() {
   return (
-    <AuctionProvider>
-      <ViewModeProvider>
-        <AuctionAppContent />
-      </ViewModeProvider>
-    </AuctionProvider>
+    <ErrorBoundary fallbackTitle="Auction App Encountered an Error">
+      <AuctionProvider>
+        <ViewModeProvider>
+          <AuctionAppContent />
+        </ViewModeProvider>
+      </AuctionProvider>
+    </ErrorBoundary>
   );
 }
