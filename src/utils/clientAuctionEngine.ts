@@ -49,7 +49,11 @@ export function recalculateAllTeams(
     const pointsRemaining = effectiveBudget - totalPointsSpent;
 
     const extraSpent = Math.max(0, totalPointsSpent - effectiveBudget);
-    const committeeCash = extraSpent * (settings.extraPointsPenaltyRate || 1);
+    const penaltyRate =
+      typeof settings.extraPointsPenaltyRate === 'number' && !isNaN(settings.extraPointsPenaltyRate) && settings.extraPointsPenaltyRate >= 0
+        ? settings.extraPointsPenaltyRate
+        : 0.5;
+    const committeeCash = Math.round(extraSpent * penaltyRate * 100) / 100;
 
     const totalCount = squad.length;
     const remainingSlots = Math.max(0, (settings.maxSquadSize || 15) - totalCount);
@@ -519,7 +523,7 @@ export function clientCreateNewAuction(
     minBidIncrement: config.minBidIncrement ? Number(config.minBidIncrement) : (state.settings.minBidIncrement || 500),
     freePoints: 0,
     extraPointsAllowed: true,
-    extraPointsPenaltyRate: 1,
+    extraPointsPenaltyRate: 0.5,
   };
 
   // Build new teams with full purse
@@ -540,6 +544,7 @@ export function clientCreateNewAuction(
       name: rawName,
       shortCode: rawShort,
       color,
+      logo: typeof (t as any).logo === 'string' && (t as any).logo.trim() ? (t as any).logo.trim() : undefined,
       badgeBg: t.badgeBg || '#e0e7ff',
       badgeText: t.badgeText || '#3730a3',
       startingPoints,

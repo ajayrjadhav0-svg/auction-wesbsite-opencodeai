@@ -763,10 +763,11 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
       {/* IMAGE CROP MODAL */}
       <ImageCropModal
         isOpen={isCropModalOpen}
-        imageSrc={cropImageTarget || formPhotoUrl}
+        imageSrc={rowCropPlayer ? cropImageTarget : cropImageTarget || formPhotoUrl}
         onClose={() => {
           setIsCropModalOpen(false);
           setRowCropPlayer(null);
+          setCropImageTarget('');
         }}
         onCropComplete={async (croppedDataUrl) => {
           if (rowCropPlayer) {
@@ -776,8 +777,10 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
             });
             showNotification('success', `Photo cropped & updated for ${rowCropPlayer.name}!`);
             setRowCropPlayer(null);
+          } else {
+            setFormPhotoUrl(croppedDataUrl);
           }
-          setFormPhotoUrl(croppedDataUrl);
+          setCropImageTarget('');
           setIsCropModalOpen(false);
         }}
         title={rowCropPlayer ? `Crop Photo - ${rowCropPlayer.name}` : 'Crop & Center Player Photo'}

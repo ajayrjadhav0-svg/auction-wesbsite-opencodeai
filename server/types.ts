@@ -25,6 +25,7 @@ export interface Team {
   name: string; // Exact: "POONAM STAR"
   shortCode: string; // "PS"
   color: string;
+  logo?: string;
   badgeBg: string;
   badgeText: string;
   startingPoints: number; // 100,000

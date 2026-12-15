@@ -16,6 +16,7 @@ import {
   formatPoints,
   getTeamStatusBadge,
 } from '../utils/formatters';
+import { TeamBadge } from './TeamBadge';
 
 interface TeamsViewProps {
   onSelectTeamForSquad: (teamId: string) => void;
@@ -74,12 +75,7 @@ export const TeamsView: React.FC<TeamsViewProps> = ({
               {/* Card Header */}
               <div className="p-4 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between">
                 <div className="flex items-center gap-3">
-                  <div
-                    className="w-10 h-10 rounded-xl flex items-center justify-center font-['Outfit'] font-black text-sm shadow-2xs"
-                    style={{ backgroundColor: team.badgeBg || team.color, color: team.badgeText || '#ffffff' }}
-                  >
-                    {team.shortCode}
-                  </div>
+                  <TeamBadge team={team} sizeClass="w-10 h-10 rounded-xl shadow-2xs" textClass="text-sm" useBadgeColors />
                   <div>
                     <h3 className="font-['Outfit'] font-extrabold text-sm text-slate-900 tracking-tight">
                       {team.name}

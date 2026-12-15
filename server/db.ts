@@ -28,11 +28,21 @@ const ROOT_KPL_FILE = path.join(process.cwd(), 'myauctionkpl.json');
 class AuctionDatabase {
   private state: FullAuctionState;
   private stateVersion: number = 1;
+  private writeTimer: ReturnType<typeof setTimeout> | null = null;
+  private isWritingToDisk: boolean = false;
+  private hasPendingWrite: boolean = false;
 
   constructor() {
     this.ensureDataDir();
     this.state = this.loadFromDisk();
     this.saveToDisk();
+
+    const flushOnExit = () => {
+      this.flushToDiskSync();
+    };
+    process.once('SIGINT', flushOnExit);
+    process.once('SIGTERM', flushOnExit);
+    process.once('beforeExit', flushOnExit);
   }
 
   public getStateVersion(): number {
@@ -193,7 +203,7 @@ class AuctionDatabase {
               needsSave = true;
             }
             if (typeof parsed.settings.extraPointsPenaltyRate !== 'number') {
-              parsed.settings.extraPointsPenaltyRate = 1;
+              parsed.settings.extraPointsPenaltyRate = 0.5;
               needsSave = true;
             }
             if (parsed.bidding && parsed.bidding.currentBid === 1000 && (!parsed.bidding.bidHistory || parsed.bidding.bidHistory.length === 0)) {
@@ -220,13 +230,46 @@ class AuctionDatabase {
 
   private saveToDisk() {
     this.stateVersion += 1;
+    this.hasPendingWrite = true;
+    if (this.writeTimer) return;
+    this.writeTimer = setTimeout(() => {
+      this.writeTimer = null;
+      void this.flushToDiskAsync();
+    }, 120);
+  }
+
+  private async flushToDiskAsync(): Promise<void> {
+    if (this.isWritingToDisk || !this.hasPendingWrite) return;
+    this.isWritingToDisk = true;
+    try {
+      while (this.hasPendingWrite) {
+        this.hasPendingWrite = false;
+        this.ensureDataDir();
+        const content = JSON.stringify(this.state);
+        const tmpFile = `${DB_FILE}.tmp`;
+        await fs.promises.writeFile(tmpFile, content, 'utf-8');
+        await fs.promises.rename(tmpFile, DB_FILE);
+      }
+    } catch (err) {
+      console.error('Failed to persist database to disk:', err);
+    } finally {
+      this.isWritingToDisk = false;
+    }
+  }
+
+  public flushToDiskSync() {
+    if (this.writeTimer) {
+      clearTimeout(this.writeTimer);
+      this.writeTimer = null;
+    }
+    if (!this.hasPendingWrite) return;
+    this.hasPendingWrite = false;
     try {
       this.ensureDataDir();
-      // Persist to single primary DB file (HTML reports are generated on demand at export time)
       const content = JSON.stringify(this.state);
       fs.writeFileSync(DB_FILE, content, 'utf-8');
     } catch (err) {
-      console.error('Failed to persist database to disk:', err);
+      console.error('Failed to flush database to disk:', err);
     }
   }
 
@@ -363,7 +406,11 @@ class AuctionDatabase {
 
       // Extra points penalty cash / charge
       const extraSpent = Math.max(0, totalPointsSpent - effectiveBudget);
-      const committeeCash = extraSpent * (settings.extraPointsPenaltyRate || 1);
+      const penaltyRate =
+        typeof settings.extraPointsPenaltyRate === 'number' && !isNaN(settings.extraPointsPenaltyRate) && settings.extraPointsPenaltyRate >= 0
+          ? settings.extraPointsPenaltyRate
+          : 0.5;
+      const committeeCash = Math.round(extraSpent * penaltyRate * 100) / 100;
 
       const totalCount = squad.length;
       const remainingSlots = Math.max(0, settings.maxSquadSize - totalCount);
@@ -428,6 +475,7 @@ class AuctionDatabase {
       name,
       shortCode,
       color,
+      logo: typeof teamData.logo === 'string' && teamData.logo.trim() ? teamData.logo.trim() : undefined,
       badgeBg: '#e2e8f0',
       badgeText: '#1e293b',
       startingPoints,
@@ -456,6 +504,7 @@ class AuctionDatabase {
     if (updates.name) team.name = updates.name.trim().toUpperCase();
     if (updates.shortCode) team.shortCode = updates.shortCode.trim().toUpperCase();
     if (updates.color) team.color = updates.color;
+    if (updates.logo !== undefined) team.logo = typeof updates.logo === 'string' && updates.logo.trim() ? updates.logo.trim() : undefined;
     if (typeof updates.startingPoints === 'number') team.startingPoints = updates.startingPoints;
     if (typeof updates.auctionBudget === 'number') team.auctionBudget = updates.auctionBudget;
 
@@ -794,7 +843,8 @@ class AuctionDatabase {
       minBidIncrement: config.minBidIncrement ? Number(config.minBidIncrement) : (this.state.settings.minBidIncrement || 500),
       freePoints: 0,
       extraPointsAllowed: true,
-      extraPointsPenaltyRate: 1,
+      extraPointsPenaltyRate:
+        config.extraPointsPenaltyRate !== undefined ? Number(config.extraPointsPenaltyRate) : 0.5,
     };
 
     const incomingTeams = config.teams && config.teams.length > 0 ? config.teams : this.state.teams;
@@ -814,6 +864,7 @@ class AuctionDatabase {
         name: rawName,
         shortCode: rawShort,
         color,
+        logo: typeof t.logo === 'string' && t.logo.trim() ? t.logo.trim() : undefined,
         badgeBg: t.badgeBg || '#e0e7ff',
         badgeText: t.badgeText || '#3730a3',
         startingPoints,

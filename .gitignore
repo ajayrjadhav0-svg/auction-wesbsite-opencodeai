@@ -6,8 +6,9 @@ coverage/
 *.log
 .env*
 !.env.example
-# Server-side authenticator secret (per-machine, never share)
+# Server-side authenticator secret & session tokens (per-machine, never share)
 data/admin-totp.json
+data/admin-auth-sessions.json
 # Local pre-reset database backups (never deployed)
 data/backups/
 # Generated auction reports & duplicate DB copies (regenerated on every save;

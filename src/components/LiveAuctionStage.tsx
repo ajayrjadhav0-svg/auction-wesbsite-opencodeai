@@ -414,7 +414,16 @@ export const LiveAuctionStage: React.FC = () => {
                   className="inline-flex items-center gap-[1vmin] px-[2vmin] py-[0.5vmin] rounded-[1.2vmin] text-white shadow-lg"
                   style={{ backgroundColor: soldTeam.color }}
                 >
-                  <span className="font-mono opacity-90 text-[0.7em]">{soldTeam.shortCode}</span>
+                  {soldTeam.logo ? (
+                    <img
+                      src={soldTeam.logo}
+                      alt={soldTeam.name}
+                      referrerPolicy="no-referrer"
+                      className="w-[3.4vmin] h-[3.4vmin] min-w-[22px] min-h-[22px] rounded-[0.6vmin] object-cover bg-white shrink-0"
+                    />
+                  ) : (
+                    <span className="font-mono opacity-90 text-[0.7em]">{soldTeam.shortCode}</span>
+                  )}
                   <span>{soldTeam.name}</span>
                 </span>
                 <span className="text-slate-300 font-semibold">for</span>

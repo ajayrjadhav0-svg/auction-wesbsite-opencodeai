@@ -3,6 +3,7 @@ import { Users, Gavel, Trophy, Wallet, ChevronRight, Activity } from 'lucide-rea
 import { useAuction } from '../../context/AuctionContext';
 import { formatPoints, getTeamStatusBadge } from '../../utils/formatters';
 import { ActiveNav } from '../../types';
+import { TeamBadge } from '../TeamBadge';
 
 interface MobileDashboardProps {
   onNavigate: (nav: ActiveNav) => void;
@@ -88,12 +89,7 @@ export const MobileDashboardView: React.FC<MobileDashboardProps> = ({ onNavigate
                 onClick={() => onSelectTeamForSquad(team.id)}
                 className="w-full flex items-center gap-3 px-3.5 py-3 rounded-2xl bg-white border border-slate-200 text-left active:bg-slate-50 min-h-[60px]"
               >
-                <span
-                  className="w-10 h-10 rounded-xl flex items-center justify-center font-['Outfit'] font-black text-sm shrink-0"
-                  style={{ backgroundColor: team.badgeBg || team.color, color: team.badgeText || '#fff' }}
-                >
-                  {team.shortCode}
-                </span>
+                <TeamBadge team={team} sizeClass="w-10 h-10 rounded-xl" textClass="text-sm" useBadgeColors />
                 <div className="min-w-0 flex-1">
                   <p className="font-bold text-sm text-slate-900 truncate">{team.name}</p>
                   <p className="text-[11px] text-slate-500">

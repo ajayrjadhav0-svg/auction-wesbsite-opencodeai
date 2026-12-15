@@ -3,6 +3,7 @@ import { RotateCcw, ChevronDown, Share2 } from 'lucide-react';
 import { useAuction } from '../../context/AuctionContext';
 import { formatPoints } from '../../utils/formatters';
 import { PlayerAvatar } from '../PlayerAvatar';
+import { TeamBadge } from '../TeamBadge';
 
 interface MobileSquadsViewProps {
   initialTeamId?: string;
@@ -64,12 +65,12 @@ export const MobileSquadsView: React.FC<MobileSquadsViewProps> = ({ initialTeamI
           Select Team ({teams.length})
         </label>
         <div className="relative flex items-center">
-          <span
-            className="w-8 h-8 rounded-xl flex items-center justify-center text-[11px] font-black shrink-0 absolute left-2 pointer-events-none"
-            style={{ backgroundColor: team.badgeBg || team.color, color: team.badgeText || '#fff' }}
-          >
-            {team.shortCode}
-          </span>
+          <TeamBadge
+            team={team}
+            sizeClass="w-8 h-8 rounded-xl absolute left-2 pointer-events-none"
+            textClass="text-[11px]"
+            useBadgeColors
+          />
           <select
             id="mobile-squad-team-select"
             value={team.id}

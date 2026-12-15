@@ -9,13 +9,13 @@ import {
   Check,
   X,
   RefreshCw,
-  Sparkles,
   Move,
   Upload,
-  Camera,
+  AlertCircle,
 } from 'lucide-react';
 import { PRESET_PLAYER_AVATARS } from '../data/presetAvatars';
-import { compressImageFile } from '../utils/imageUtils';
+import { compressImageFile, compressImageDataUri } from '../utils/imageUtils';
+import { normalizePhotoValue } from '../utils/photoUtils';
 
 interface ImageCropModalProps {
   isOpen: boolean;
@@ -25,6 +25,9 @@ interface ImageCropModalProps {
   title?: string;
 }
 
+const OUTPUT_SIZE = 450;
+const DEFAULT_VIEWFINDER_SIZE = 260;
+
 export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   isOpen,
   imageSrc,
@@ -32,159 +35,322 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   onCropComplete,
   title = 'Crop & Adjust Player Photo',
 }) => {
-  const [activeImageSrc, setActiveImageSrc] = useState<string>(imageSrc || '');
+  const [activeImageSrc, setActiveImageSrc] = useState<string>('');
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
+  const [viewfinderSize, setViewfinderSize] = useState<number>(DEFAULT_VIEWFINDER_SIZE);
   const [zoom, setZoom] = useState(1);
   const [rotation, setRotation] = useState(0);
   const [flipH, setFlipH] = useState(false);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
-  const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
   const [aspectShape, setAspectShape] = useState<'square' | 'circle'>('circle');
   const [isProcessing, setIsProcessing] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
+  const [isLoadingExternal, setIsLoadingExternal] = useState(false);
+  const [corsMode, setCorsMode] = useState<'anonymous' | 'none'>('anonymous');
+  const [errorMsg, setErrorMsg] = useState('');
 
   const containerRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dragOriginRef = useRef<{ pointerId: number; startX: number; startY: number } | null>(null);
 
-  // Reset controls whenever modal opens or imageSrc changes
+  const resetTransforms = useCallback(() => {
+    setZoom(1);
+    setRotation(0);
+    setFlipH(false);
+    setPan({ x: 0, y: 0 });
+  }, []);
+
+  // Track exact rendered viewfinder pixel size (260px mobile / 280px sm+)
   useEffect(() => {
-    if (isOpen) {
-      setActiveImageSrc(imageSrc || (PRESET_PLAYER_AVATARS[0]?.dataUri ?? ''));
-      setZoom(1);
-      setRotation(0);
-      setFlipH(false);
-      setPan({ x: 0, y: 0 });
+    if (!isOpen) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateSize = () => {
+      if (el.clientWidth > 0) {
+        setViewfinderSize(el.clientWidth);
+      }
+    };
+    updateSize();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(updateSize);
+      observer.observe(el);
+      return () => observer.disconnect();
     }
-  }, [isOpen, imageSrc]);
+  }, [isOpen]);
+
+  // Load image source (proxying external/Google Drive URLs into same-origin data URIs so canvas export never fails)
+  useEffect(() => {
+    if (!isOpen) return;
+
+    let cancelled = false;
+    const rawSrc = (imageSrc || '').trim();
+    const normalizedSrc = normalizePhotoValue(rawSrc).photoUrl || rawSrc;
+    const initialSrc = normalizedSrc || (PRESET_PLAYER_AVATARS[0]?.dataUri ?? '');
+
+    resetTransforms();
+    setNaturalSize(null);
+    setCorsMode('anonymous');
+    setErrorMsg('');
+
+    if (!/^https?:\/\//i.test(initialSrc)) {
+      setActiveImageSrc(initialSrc);
+      setIsLoadingExternal(false);
+      return;
+    }
+
+    // External URL: fetch via server proxy so canvas.toDataURL() is never tainted by CORS
+    setActiveImageSrc('');
+    setIsLoadingExternal(true);
+
+    (async () => {
+      try {
+        const token = (() => {
+          try {
+            return localStorage.getItem('cricket_auction_admin_token') || '';
+          } catch {
+            return '';
+          }
+        })();
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) headers['Authorization'] = `Bearer ${token}`;
+
+        const res = await fetch('/api/import/fetch-photo', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ url: rawSrc || initialSrc }),
+        });
+        const data = await res.json().catch(() => null);
+        if (cancelled) return;
+
+        if (res.ok && data?.ok && typeof data.dataUri === 'string') {
+          const compressed = await compressImageDataUri(data.dataUri, 800, 800, 0.9);
+          if (!cancelled) {
+            setActiveImageSrc(compressed);
+          }
+        } else {
+          // Fall back to direct URL; start with anonymous CORS, and onError will retry without CORS if blocked
+          setActiveImageSrc(initialSrc);
+          if (res.status === 401 || res.status === 403) {
+            setErrorMsg(
+              'Admin session expired — sign in again to crop external Google Drive links, or upload a photo file below.'
+            );
+          } else if (data?.reason === 'private') {
+            setErrorMsg(
+              'This Google Drive photo is private. Set sharing to "Anyone with the link" or upload a new photo below.'
+            );
+          } else {
+            setErrorMsg(
+              data?.message ||
+                'Could not fetch this Google Drive link on the server. Make sure sharing is "Anyone with the link" or upload the photo file.'
+            );
+          }
+        }
+      } catch {
+        if (!cancelled) {
+          setActiveImageSrc(initialSrc);
+          setErrorMsg(
+            'Could not reach server to fetch external photo. If cropping fails to save, upload the photo file directly.'
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setIsLoadingExternal(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, imageSrc, resetTransforms]);
 
   // Handle local file upload inside the crop studio
   const handleLocalUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setIsUploading(true);
+    setErrorMsg('');
     try {
-      const dataUrl = await compressImageFile(file, 600, 600, 0.9);
+      const dataUrl = await compressImageFile(file, 800, 800, 0.92);
+      setNaturalSize(null);
       setActiveImageSrc(dataUrl);
-      setZoom(1);
-      setRotation(0);
-      setFlipH(false);
-      setPan({ x: 0, y: 0 });
-    } catch (err) {
-      console.error('Error uploading photo into crop studio', err);
+      resetTransforms();
+    } catch {
+      setErrorMsg('Could not read the selected image file.');
     } finally {
       setIsUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
-  // Handle Drag / Pan start
-  const handleMouseDown = (e: React.MouseEvent) => {
+  // Unified pointer drag (works smoothly for both mouse and touch, even outside box edges)
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragOriginRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX - pan.x,
+      startY: e.clientY - pan.y,
+    };
     setIsDragging(true);
-    setDragStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
   };
 
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (!isDragging) return;
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const origin = dragOriginRef.current;
+    if (!origin || origin.pointerId !== e.pointerId) return;
     setPan({
-      x: e.clientX - dragStart.x,
-      y: e.clientY - dragStart.y,
+      x: e.clientX - origin.startX,
+      y: e.clientY - origin.startY,
     });
   };
 
-  const handleMouseUp = () => {
+  const handlePointerEnd = (e: React.PointerEvent<HTMLDivElement>) => {
+    const origin = dragOriginRef.current;
+    if (!origin || origin.pointerId !== e.pointerId) return;
+    dragOriginRef.current = null;
     setIsDragging(false);
-  };
-
-  // Touch handlers for mobile / tablet
-  const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length === 1) {
-      const touch = e.touches[0];
-      setIsDragging(true);
-      setDragStart({ x: touch.clientX - pan.x, y: touch.clientY - pan.y });
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
     }
   };
 
-  const handleTouchMove = (e: React.TouchEvent) => {
-    if (!isDragging || e.touches.length !== 1) return;
-    const touch = e.touches[0];
-    setPan({
-      x: touch.clientX - dragStart.x,
-      y: touch.clientY - dragStart.y,
-    });
+  // Mouse wheel zoom inside viewfinder
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const delta = e.deltaY < 0 ? 0.1 : -0.1;
+    setZoom((prev) => Math.min(3, Math.max(0.25, Number((prev + delta).toFixed(2)))));
   };
 
-  const handleTouchEnd = () => {
-    setIsDragging(false);
+  const handleFitWhole = () => {
+    if (!naturalSize || naturalSize.width <= 0 || naturalSize.height <= 0) {
+      setZoom(1);
+      setPan({ x: 0, y: 0 });
+      return;
+    }
+    const minDim = Math.min(naturalSize.width, naturalSize.height);
+    const maxDim = Math.max(naturalSize.width, naturalSize.height);
+    const fitZoom = Math.max(0.25, Math.min(1, Number((minDim / maxDim).toFixed(2))));
+    setZoom(fitZoom);
+    setPan({ x: 0, y: 0 });
   };
 
-  // Execute Canvas Crop
+  const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const img = e.currentTarget;
+    const w = img.naturalWidth || img.width || viewfinderSize;
+    const h = img.naturalHeight || img.height || viewfinderSize;
+    setNaturalSize({ width: w, height: h });
+    if (!/^https?:\/\//i.test(activeImageSrc)) {
+      setErrorMsg('');
+    }
+  };
+
+  const handleImageError = () => {
+    if (/^https?:\/\//i.test(activeImageSrc) && corsMode === 'anonymous') {
+      // Retry without crossOrigin so non-CORS hosts like Google Drive still display in the preview
+      setCorsMode('none');
+      return;
+    }
+    setNaturalSize(null);
+    setErrorMsg(
+      'Unable to display this image. If it is a Google Drive link, ensure sharing is set to "Anyone with the link" or upload a photo.'
+    );
+  };
+
+  // Compute exact cover dimensions inside the viewfinder so preview & canvas match 1:1
+  const displayDimensions = (() => {
+    if (!naturalSize || naturalSize.width <= 0 || naturalSize.height <= 0) {
+      return { width: viewfinderSize, height: viewfinderSize };
+    }
+    const minDim = Math.min(naturalSize.width, naturalSize.height);
+    const scale = viewfinderSize / minDim;
+    return {
+      width: naturalSize.width * scale,
+      height: naturalSize.height * scale,
+    };
+  })();
+
+  // Execute Canvas Crop using the exact same transform order as the CSS preview
   const handleApplyCrop = useCallback(() => {
-    if (!imgRef.current) return;
+    const img = imgRef.current;
+    if (!img || !img.complete || (img.naturalWidth === 0 && img.width === 0)) {
+      setErrorMsg('Please wait for the photo to finish loading before cropping.');
+      return;
+    }
+
     setIsProcessing(true);
+    setErrorMsg('');
 
     try {
-      const outputSize = 450; // Output 450x450 high-res image
       const canvas = document.createElement('canvas');
-      canvas.width = outputSize;
-      canvas.height = outputSize;
+      canvas.width = OUTPUT_SIZE;
+      canvas.height = OUTPUT_SIZE;
       const ctx = canvas.getContext('2d');
 
       if (!ctx) {
+        setErrorMsg('Canvas is unavailable in this browser.');
         setIsProcessing(false);
         return;
       }
 
-      const img = imgRef.current;
       const naturalW = img.naturalWidth || img.width;
       const naturalH = img.naturalHeight || img.height;
+      const currentVfSize = containerRef.current?.clientWidth || viewfinderSize || DEFAULT_VIEWFINDER_SIZE;
+      const displayScale = OUTPUT_SIZE / currentVfSize;
 
-      // Fill white background for transparent images
+      // White backdrop for transparent / zoomed-out borders
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, outputSize, outputSize);
+      ctx.fillRect(0, 0, OUTPUT_SIZE, OUTPUT_SIZE);
 
-      // Translate to canvas center
-      ctx.translate(outputSize / 2, outputSize / 2);
-
-      // Apply rotation & flip
+      // Apply transforms in exact CSS order (left-to-right):
+      // translate(pan) -> scale(zoom) -> rotate(rotation) -> scaleX(flipH)
+      ctx.translate(
+        OUTPUT_SIZE / 2 + pan.x * displayScale,
+        OUTPUT_SIZE / 2 + pan.y * displayScale
+      );
+      ctx.scale(zoom, zoom);
       ctx.rotate((rotation * Math.PI) / 180);
       if (flipH) {
         ctx.scale(-1, 1);
       }
 
-      // Calculate scale mapping from display box (280px viewfinder) to output (450px)
-      const viewfinderSize = 260;
-      const displayScale = outputSize / viewfinderSize;
-
-      // Base scaling to cover the frame
       const minDimension = Math.min(naturalW, naturalH);
-      const baseScale = (outputSize / minDimension) * zoom;
+      const baseScale = OUTPUT_SIZE / minDimension;
+      const baseW = naturalW * baseScale;
+      const baseH = naturalH * baseScale;
 
-      // Render image with pan offsets applied
-      const drawW = naturalW * baseScale;
-      const drawH = naturalH * baseScale;
-      const offsetX = pan.x * displayScale;
-      const offsetY = pan.y * displayScale;
-
-      ctx.drawImage(img, -drawW / 2 + offsetX, -drawH / 2 + offsetY, drawW, drawH);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, -baseW / 2, -baseH / 2, baseW, baseH);
 
       const croppedDataUrl = canvas.toDataURL('image/jpeg', 0.88);
       onCropComplete(croppedDataUrl);
       onClose();
     } catch (err) {
       console.error('Failed to crop image', err);
+      const isSecurity = err instanceof DOMException && err.name === 'SecurityError';
+      setErrorMsg(
+        isSecurity
+          ? 'Browser security blocked cropping this external image URL. Upload the photo file or use "Fetch & Embed Photos" in CSV Import first.'
+          : 'Could not crop this image. Please try uploading the photo directly.'
+      );
     } finally {
       setIsProcessing(false);
     }
-  }, [zoom, rotation, flipH, pan, onCropComplete, onClose]);
+  }, [zoom, rotation, flipH, pan, viewfinderSize, onCropComplete, onClose]);
 
   if (!isOpen) return null;
+
+  const isExternalUrl = /^https?:\/\//i.test(activeImageSrc);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/75 backdrop-blur-md animate-in fade-in duration-200">
       <div
-        className="relative w-full max-w-lg rounded-3xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col"
+        className="relative w-full max-w-lg rounded-3xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[95vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -203,6 +369,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
           >
@@ -214,19 +381,50 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
         <div className="p-4 sm:p-6 bg-slate-900 flex flex-col items-center justify-center select-none">
           <div
             ref={containerRef}
-            onMouseDown={handleMouseDown}
-            onMouseMove={handleMouseMove}
-            onMouseUp={handleMouseUp}
-            onMouseLeave={handleMouseUp}
-            onTouchStart={handleTouchStart}
-            onTouchMove={handleTouchMove}
-            onTouchEnd={handleTouchEnd}
-            className="relative w-[260px] h-[260px] sm:w-[280px] sm:h-[280px] rounded-3xl overflow-hidden bg-slate-950 border-4 border-indigo-500/80 shadow-2xl cursor-grab active:cursor-grabbing flex items-center justify-center"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerEnd}
+            onPointerCancel={handlePointerEnd}
+            onWheel={handleWheel}
+            className="relative w-[260px] h-[260px] sm:w-[280px] sm:h-[280px] rounded-3xl overflow-hidden bg-slate-950 border-4 border-indigo-500/80 shadow-2xl cursor-grab active:cursor-grabbing flex items-center justify-center touch-none"
           >
+            {/* Target Image being manipulated */}
+            {activeImageSrc && (
+              <img
+                ref={imgRef}
+                src={activeImageSrc}
+                crossOrigin={isExternalUrl && corsMode === 'anonymous' ? 'anonymous' : undefined}
+                referrerPolicy="no-referrer"
+                alt="Crop target"
+                draggable={false}
+                onLoad={handleImageLoad}
+                onError={handleImageError}
+                style={{
+                  width: `${displayDimensions.width}px`,
+                  height: `${displayDimensions.height}px`,
+                  maxWidth: 'none',
+                  maxHeight: 'none',
+                  transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg) scaleX(${
+                    flipH ? -1 : 1
+                  })`,
+                  transition: isDragging ? 'none' : 'transform 0.08s ease-out',
+                }}
+                className="pointer-events-none shrink-0"
+              />
+            )}
+
+            {/* Loading external image overlay */}
+            {isLoadingExternal && (
+              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-slate-950/85 text-white gap-2">
+                <RefreshCw className="w-6 h-6 text-indigo-400 animate-spin" />
+                <span className="text-xs font-bold text-slate-200">Loading photo...</span>
+              </div>
+            )}
+
             {/* Viewfinder Guide Overlay */}
             <div
-              className={`absolute inset-0 pointer-events-none z-10 border-2 border-dashed border-white/60 transition-all ${
-                aspectShape === 'circle' ? 'rounded-full' : 'rounded-2xl'
+              className={`absolute inset-0 pointer-events-none z-10 border-2 border-dashed border-white/70 transition-all ${
+                aspectShape === 'circle' ? 'rounded-full shadow-[0_0_0_9999px_rgba(2,6,23,0.45)]' : 'rounded-2xl'
               }`}
             />
             {/* Rule of thirds grid lines */}
@@ -242,28 +440,19 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
               <div />
             </div>
 
-            {/* Target Image being manipulated */}
-            <img
-              ref={imgRef}
-              src={activeImageSrc || undefined}
-              alt="Crop target"
-              draggable={false}
-              style={{
-                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom}) rotate(${rotation}deg) scaleX(${
-                  flipH ? -1 : 1
-                })`,
-                transition: isDragging ? 'none' : 'transform 0.1s ease-out',
-                maxWidth: 'none',
-              }}
-              className="w-auto h-[260px] object-cover pointer-events-none"
-            />
-
             {/* Drag helper hint */}
-            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-20 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-xs text-[10px] text-white/80 font-bold flex items-center gap-1.5 pointer-events-none">
+            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-20 px-2.5 py-1 rounded-full bg-black/60 backdrop-blur-xs text-[10px] text-white/80 font-bold flex items-center gap-1.5 pointer-events-none whitespace-nowrap">
               <Move className="w-3 h-3 text-indigo-400" />
-              <span>Drag to center face</span>
+              <span>Drag to position • Scroll to zoom</span>
             </div>
           </div>
+
+          {errorMsg && (
+            <div className="w-full max-w-sm mt-3 px-3 py-2 rounded-xl bg-rose-500/15 border border-rose-400/40 text-rose-200 text-[11px] font-semibold flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
 
           {/* Quick upload or change photo controls */}
           <div className="w-full max-w-sm mt-3 pt-2 border-t border-slate-800 flex items-center justify-between gap-2 text-xs">
@@ -291,10 +480,10 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                   key={av.id}
                   type="button"
                   onClick={() => {
+                    setNaturalSize(null);
                     setActiveImageSrc(av.dataUri);
-                    setZoom(1);
-                    setRotation(0);
-                    setPan({ x: 0, y: 0 });
+                    setErrorMsg('');
+                    resetTransforms();
                   }}
                   className="w-6 h-6 rounded-md overflow-hidden border border-slate-700 hover:border-indigo-400 shrink-0 hover:scale-110 transition-transform"
                   title={av.label}
@@ -307,26 +496,39 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
         </div>
 
         {/* Editing Controls Toolbar */}
-        <div className="p-4 sm:p-5 bg-white space-y-4 text-xs">
+        <div className="p-4 sm:p-5 bg-white space-y-4 text-xs overflow-y-auto">
           {/* Zoom Control */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-slate-700 font-bold">
+            <div className="flex items-center justify-between text-slate-700 font-bold gap-2 flex-wrap">
               <span className="flex items-center gap-1.5">
                 <ZoomIn className="w-3.5 h-3.5 text-indigo-600" />
                 <span>Zoom Scale: {Math.round(zoom * 100)}%</span>
               </span>
-              <button
-                type="button"
-                onClick={() => setZoom(1)}
-                className="text-[11px] text-slate-400 hover:text-indigo-600 underline font-semibold"
-              >
-                Reset Zoom
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleFitWhole}
+                  className="px-2 py-0.5 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[11px] font-bold transition-colors"
+                  title="Zoom out so the entire photo fits inside the frame"
+                >
+                  Fit Whole
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                  }}
+                  className="text-[11px] text-slate-500 hover:text-indigo-600 underline font-semibold"
+                >
+                  Fill Frame
+                </button>
+              </div>
             </div>
             <div className="flex items-center gap-3">
               <button
                 type="button"
-                onClick={() => setZoom((prev) => Math.max(0.6, prev - 0.15))}
+                onClick={() => setZoom((prev) => Math.max(0.25, Number((prev - 0.15).toFixed(2))))}
                 className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
                 title="Zoom Out"
               >
@@ -334,7 +536,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
               </button>
               <input
                 type="range"
-                min="0.6"
+                min="0.25"
                 max="3"
                 step="0.05"
                 value={zoom}
@@ -343,7 +545,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
               />
               <button
                 type="button"
-                onClick={() => setZoom((prev) => Math.min(3, prev + 0.15))}
+                onClick={() => setZoom((prev) => Math.min(3, Number((prev + 0.15).toFixed(2))))}
                 className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700"
                 title="Zoom In"
               >
@@ -417,12 +619,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
           <div className="pt-2 flex items-center justify-between gap-3 border-t border-slate-100">
             <button
               type="button"
-              onClick={() => {
-                setZoom(1);
-                setRotation(0);
-                setFlipH(false);
-                setPan({ x: 0, y: 0 });
-              }}
+              onClick={resetTransforms}
               className="px-3 py-2 rounded-xl text-slate-500 hover:text-slate-800 text-xs font-bold flex items-center gap-1.5 transition-colors"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -439,12 +636,12 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
               </button>
               <button
                 type="button"
-                disabled={isProcessing}
+                disabled={isProcessing || isLoadingExternal || !naturalSize}
                 onClick={handleApplyCrop}
                 className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold font-['Outfit'] flex items-center gap-1.5 shadow-md active:scale-95 transition-all"
               >
                 <Check className="w-4 h-4" />
-                <span>Apply Crop</span>
+                <span>{isProcessing ? 'Cropping...' : 'Apply Crop'}</span>
               </button>
             </div>
           </div>

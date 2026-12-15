@@ -19,6 +19,7 @@ import {
   getRoleBadgeStyle,
   getTeamStatusBadge,
 } from '../utils/formatters';
+import { TeamBadge } from './TeamBadge';
 
 interface TeamSquadsViewProps {
   initialTeamId?: string;
@@ -97,12 +98,12 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
         </div>
 
         <div className="relative flex items-center w-full sm:w-80">
-          <div
-            className="w-7 h-7 rounded-lg text-[10px] font-black flex items-center justify-center shrink-0 absolute left-2.5 pointer-events-none shadow-2xs"
-            style={{ backgroundColor: currentTeam.badgeBg || currentTeam.color, color: currentTeam.badgeText || '#ffffff' }}
-          >
-            {currentTeam.shortCode}
-          </div>
+          <TeamBadge
+            team={currentTeam}
+            sizeClass="w-7 h-7 rounded-lg absolute left-2.5 pointer-events-none shadow-2xs"
+            textClass="text-[10px]"
+            useBadgeColors
+          />
           <select
             id="select-squad-team"
             value={currentTeam.id}
@@ -123,12 +124,12 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
       <div className="p-5 md:p-6 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div
-              className="w-14 h-14 rounded-2xl flex items-center justify-center font-['Outfit'] font-black text-xl shadow-xs shrink-0"
-              style={{ backgroundColor: currentTeam.badgeBg || currentTeam.color, color: currentTeam.badgeText || '#ffffff' }}
-            >
-              {currentTeam.shortCode}
-            </div>
+            <TeamBadge
+              team={currentTeam}
+              sizeClass="w-14 h-14 rounded-2xl shadow-xs"
+              textClass="text-xl"
+              useBadgeColors
+            />
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="font-['Outfit'] font-black text-xl md:text-2xl text-slate-900 tracking-tight">

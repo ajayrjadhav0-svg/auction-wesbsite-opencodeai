@@ -25,6 +25,7 @@ export interface Team {
   name: string;
   shortCode: string;
   color: string;
+  logo?: string;
   badgeBg: string;
   badgeText: string;
   startingPoints: number;

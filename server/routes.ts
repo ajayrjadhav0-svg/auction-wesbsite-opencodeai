@@ -1,5 +1,6 @@
 import express, { Request, Response } from 'express';
 import crypto from 'crypto';
+import zlib from 'zlib';
 import { db } from './db';
 import { generateStandaloneAuctionHTML } from './htmlGenerator';
 import {
@@ -55,6 +56,8 @@ function slimImages(value: any): any {
       if (typeof val === 'string' && val.startsWith(DATA_IMAGE_PREFIX)) {
         if ((key === 'photo' || key === 'photoUrl') && typeof value.id === 'number') {
           out[key] = `/api/players/${value.id}/photo`;
+        } else if (key === 'logo' && typeof value.id === 'string') {
+          out[key] = `/api/teams/${encodeURIComponent(value.id)}/logo`;
         } else if (key === 'tournamentLogo') {
           out[key] = '/api/tournament/logo';
         } else {
@@ -108,6 +111,15 @@ function unslimImages(value: any): void {
                 )
               : undefined;
             if (stored) value[key] = stored;
+          } else {
+            const teamMatch = val.match(/^\/api\/teams\/([^/]+)\/logo$/);
+            if (teamMatch) {
+              const targetId = decodeURIComponent(teamMatch[1]);
+              const team = db.getState().teams.find((t: any) => t.id === targetId);
+              if (team && typeof team.logo === 'string' && team.logo.startsWith(DATA_IMAGE_PREFIX)) {
+                value[key] = team.logo;
+              }
+            }
           }
         }
       } else if (val && typeof val === 'object') {
@@ -154,22 +166,54 @@ apiRouter.use((req: Request, res: Response, next) => {
   next();
 });
 
-/** Decode a stored data-URI image back into bytes for an <img> endpoint with ETag caching. */
-function sendDataUriImage(req: Request, res: Response, dataUri: string): void {
+interface DecodedImageEntry {
+  source: string;
+  etag: string;
+  mime: string;
+  buf: Buffer;
+}
+
+const decodedImageCache = new Map<string, DecodedImageEntry>();
+
+function getDecodedImage(cacheKey: string, dataUri: string): DecodedImageEntry | null {
+  const existing = decodedImageCache.get(cacheKey);
+  if (existing && existing.source === dataUri) {
+    return existing;
+  }
   const match = dataUri.match(/^data:(image\/[a-z+]+);base64,([\s\S]+)$/i);
-  if (!match) {
+  if (!match) return null;
+
+  const etag = `"img-${crypto.createHash('sha1').update(match[2]).digest('hex').slice(0, 16)}"`;
+  const entry: DecodedImageEntry = {
+    source: dataUri,
+    etag,
+    mime: match[1],
+    buf: Buffer.from(match[2], 'base64'),
+  };
+  // Keep cache bounded in case players are repeatedly wiped/re-created
+  if (decodedImageCache.size > 500) {
+    decodedImageCache.clear();
+  }
+  decodedImageCache.set(cacheKey, entry);
+  return entry;
+}
+
+/** Decode a stored data-URI image back into bytes for an <img> endpoint with ETag caching. */
+function sendDataUriImage(req: Request, res: Response, cacheKey: string, dataUri: string): void {
+  const entry = getDecodedImage(cacheKey, dataUri);
+  if (!entry) {
     res.status(404).json({ error: 'No image available' });
     return;
   }
-  const etag = `"img-${crypto.createHash('sha1').update(match[2]).digest('hex').slice(0, 16)}"`;
-  res.set('ETag', etag);
-  res.set('Cache-Control', 'public, max-age=3600, must-revalidate');
-  if (req.headers['if-none-match'] === etag) {
+  res.set('ETag', entry.etag);
+  res.set('Cache-Control', 'public, max-age=0, must-revalidate');
+  const ifNoneMatch = String(req.headers['if-none-match'] || '');
+  if (ifNoneMatch && ifNoneMatch.includes(entry.etag)) {
     res.status(304).end();
     return;
   }
-  res.type(match[1]);
-  res.send(Buffer.from(match[2], 'base64'));
+  res.type(entry.mime);
+  res.send(entry.buf);
 }
 
 // GET a player's stored photo (kept out of /api/state to keep polling tiny)
@@ -180,7 +224,7 @@ apiRouter.get('/players/:id/photo', (req: Request, res: Response) => {
     : [];
   for (const candidate of candidates) {
     if ((candidate as string).startsWith(DATA_IMAGE_PREFIX)) {
-      return sendDataUriImage(req, res, candidate as string);
+      return sendDataUriImage(req, res, `player:${player.id}`, candidate as string);
     }
   }
   res.status(404).json({ error: 'No stored image for this player' });
@@ -190,22 +234,71 @@ apiRouter.get('/players/:id/photo', (req: Request, res: Response) => {
 apiRouter.get('/tournament/logo', (req: Request, res: Response) => {
   const logo = db.getState()?.settings?.tournamentLogo;
   if (typeof logo === 'string' && logo.startsWith(DATA_IMAGE_PREFIX)) {
-    return sendDataUriImage(req, res, logo);
+    return sendDataUriImage(req, res, 'tournament:logo', logo);
   }
   res.status(404).json({ error: 'No stored logo' });
 });
 
-// GET full synchronized auction state (returns 304 Not Modified when unchanged)
+// GET a team's stored logo (kept out of /api/state to keep polling tiny)
+apiRouter.get('/teams/:id/logo', (req: Request, res: Response) => {
+  const targetId = decodeURIComponent(String(req.params.id || ''));
+  const team = db.getState().teams.find((t: any) => t.id === targetId);
+  if (team && typeof team.logo === 'string' && team.logo.startsWith(DATA_IMAGE_PREFIX)) {
+    return sendDataUriImage(req, res, `team:${team.id}`, team.logo);
+  }
+  res.status(404).json({ error: 'No stored logo for this team' });
+});
+
+interface CachedStatePayload {
+  version: number;
+  etag: string;
+  jsonBuffer: Buffer;
+  gzipBuffer: Buffer;
+}
+
+let cachedStatePayload: CachedStatePayload | null = null;
+
+function getSerializedStatePayload(): CachedStatePayload {
+  const version = db.getStateVersion();
+  if (cachedStatePayload && cachedStatePayload.version === version) {
+    return cachedStatePayload;
+  }
+  const slimmed = slimImages(db.getState());
+  const jsonBuffer = Buffer.from(JSON.stringify(slimmed), 'utf-8');
+  const gzipBuffer = zlib.gzipSync(jsonBuffer, { level: 6 });
+  cachedStatePayload = {
+    version,
+    etag: `"v${version}"`,
+    jsonBuffer,
+    gzipBuffer,
+  };
+  return cachedStatePayload;
+}
+
+// GET full synchronized auction state (returns 304 Not Modified when unchanged;
+// caches slimmed JSON + pre-gzipped buffer once per stateVersion for high concurrency)
 apiRouter.get('/state', (req: Request, res: Response) => {
   try {
     const etag = `"v${db.getStateVersion()}"`;
     res.set('ETag', etag);
     res.set('Cache-Control', 'no-cache');
-    if (req.headers['if-none-match'] === etag) {
+    res.set('Vary', 'Accept-Encoding');
+
+    const ifNoneMatch = String(req.headers['if-none-match'] || '');
+    if (ifNoneMatch && ifNoneMatch.includes(etag)) {
       return res.status(304).end();
     }
-    const state = db.getState();
-    res.json(state);
+
+    const payload = getSerializedStatePayload();
+    const acceptEncoding = String(req.headers['accept-encoding'] || '').toLowerCase();
+    res.set('Content-Type', 'application/json; charset=utf-8');
+    if (acceptEncoding.includes('gzip')) {
+      res.set('Content-Encoding', 'gzip');
+      res.set('Content-Length', String(payload.gzipBuffer.length));
+      return res.status(200).end(payload.gzipBuffer);
+    }
+    res.set('Content-Length', String(payload.jsonBuffer.length));
+    return res.status(200).end(payload.jsonBuffer);
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -631,6 +724,24 @@ function getDriveIdFromUrl(url: string): string | null {
   return null;
 }
 
+function sniffImageMime(buf: Buffer): string | null {
+  if (buf.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  // GIF: GIF87a / GIF89a
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return 'image/gif';
+  // WebP: RIFF....WEBP
+  if (
+    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
 // Fetch an external / Google Drive player photo link server-side (bypasses CORS) and return a base64 data URI
 apiRouter.post('/import/fetch-photo', async (req: Request, res: Response) => {
   const rawUrl = String(req.body?.url || '').trim();
@@ -642,8 +753,10 @@ apiRouter.post('/import/fetch-photo', async (req: Request, res: Response) => {
   const driveId = getDriveIdFromUrl(rawUrl);
   const candidates = driveId
     ? [
+        `https://drive.google.com/thumbnail?id=${driveId}&sz=w1000`,
         `https://drive.google.com/thumbnail?id=${driveId}&sz=w600`,
-        `https://lh3.googleusercontent.com/d/${driveId}=w600`,
+        `https://lh3.googleusercontent.com/d/${driveId}=w1000`,
+        `https://drive.usercontent.google.com/download?id=${driveId}&export=view`,
         `https://drive.google.com/uc?export=download&id=${driveId}`,
       ]
     : [parsed.toString()];
@@ -652,7 +765,7 @@ apiRouter.post('/import/fetch-photo', async (req: Request, res: Response) => {
   for (const candidateUrl of candidates) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      const timer = setTimeout(() => controller.abort(), 15000);
       const upstream = await fetch(candidateUrl, {
         signal: controller.signal,
         redirect: 'follow',
@@ -664,12 +777,22 @@ apiRouter.post('/import/fetch-photo', async (req: Request, res: Response) => {
       clearTimeout(timer);
 
       const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
-      if (upstream.ok && contentType.startsWith('image/')) {
-        const arrayBuf = await upstream.arrayBuffer();
-        if (arrayBuf.byteLength > 0 && arrayBuf.byteLength <= 10 * 1024 * 1024) {
-          const mime = contentType.split(';')[0].trim();
-          const b64 = Buffer.from(arrayBuf).toString('base64');
-          return res.json({ ok: true, dataUri: `data:${mime};base64,${b64}` });
+      const isDirectImageType =
+        contentType.startsWith('image/') &&
+        !contentType.includes('heic') &&
+        !contentType.includes('heif');
+      const isOctetStream =
+        contentType.includes('octet-stream') || contentType === '';
+
+      if (upstream.ok && (isDirectImageType || isOctetStream)) {
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        if (buf.byteLength > 0 && buf.byteLength <= 10 * 1024 * 1024) {
+          const sniffed = sniffImageMime(buf);
+          const mime = isDirectImageType ? contentType.split(';')[0].trim() : sniffed;
+          if (mime) {
+            const b64 = buf.toString('base64');
+            return res.json({ ok: true, dataUri: `data:${mime};base64,${b64}` });
+          }
         }
       } else if (driveId && contentType.includes('text/html')) {
         sawPrivateDriveHtml = true;

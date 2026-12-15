@@ -172,7 +172,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ onSelectNav }) => {
           <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
             <span className="text-[10px] text-slate-500 block font-semibold uppercase">Over-Limit Fee / Penalty Rate</span>
             <span className="font-['Outfit'] font-bold text-sm text-rose-600 mt-1 block">
-              ₹{settings.extraPointsPenaltyRate || 1} per point over free budget
+              ₹{settings.extraPointsPenaltyRate ?? 0.5} per point over free budget
             </span>
           </div>
         </div>

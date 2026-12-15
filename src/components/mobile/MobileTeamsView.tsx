@@ -3,6 +3,7 @@ import { ChevronRight, Wallet, Trophy } from 'lucide-react';
 import { useAuction } from '../../context/AuctionContext';
 import { formatPoints, getTeamStatusBadge } from '../../utils/formatters';
 import { ActiveNav } from '../../types';
+import { TeamBadge } from '../TeamBadge';
 
 interface MobileTeamsViewProps {
   onSelectTeamForSquad: (teamId: string) => void;
@@ -31,12 +32,7 @@ export const MobileTeamsView: React.FC<MobileTeamsViewProps> = ({ onSelectTeamFo
             className="w-full text-left px-4 py-4 rounded-2xl bg-white border border-slate-200 active:bg-slate-50"
           >
             <div className="flex items-center gap-3">
-              <span
-                className="w-12 h-12 rounded-2xl flex items-center justify-center font-['Outfit'] font-black text-base shrink-0"
-                style={{ backgroundColor: team.badgeBg || team.color, color: team.badgeText || '#fff' }}
-              >
-                {team.shortCode}
-              </span>
+              <TeamBadge team={team} sizeClass="w-12 h-12 rounded-2xl" textClass="text-base" useBadgeColors />
               <div className="min-w-0 flex-1">
                 <p className="font-['Outfit'] font-black text-base text-slate-900 truncate">{team.name}</p>
                 <p className="text-[11px] text-slate-500 font-semibold">

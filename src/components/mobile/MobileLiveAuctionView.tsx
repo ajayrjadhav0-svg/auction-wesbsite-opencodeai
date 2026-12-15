@@ -2,6 +2,7 @@ import React from 'react';
 import { ChevronLeft, ChevronRight, Maximize2, RotateCcw, History } from 'lucide-react';
 import { useAuction } from '../../context/AuctionContext';
 import { formatPoints, getRoleBadgeStyle, getStatusBadgeStyle, formatTransactionTime } from '../../utils/formatters';
+import { TeamBadge } from '../TeamBadge';
 
 const FALLBACK_PLAYER = {
   id: 0,
@@ -141,10 +142,13 @@ export const MobileLiveAuctionView: React.FC = () => {
             }`}
           >
             {currentPlayer.status === 'SOLD' ? (
-              <div className="flex items-center justify-between">
-                <div className="min-w-0">
-                  <p className="text-[10px] font-black text-emerald-700 uppercase tracking-wider">Sold To</p>
-                  <p className="font-bold text-sm text-slate-900 truncate">{soldTeam?.name || '—'}</p>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {soldTeam && <TeamBadge team={soldTeam} sizeClass="w-8 h-8 rounded-lg" textClass="text-[10px]" />}
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-black text-emerald-700 uppercase tracking-wider">Sold To</p>
+                    <p className="font-bold text-sm text-slate-900 truncate">{soldTeam?.name || '—'}</p>
+                  </div>
                 </div>
                 <p className="font-['Outfit'] font-black text-xl text-emerald-600 shrink-0 ml-2">
                   {formatPoints(currentPlayer.soldPrice || 0)}

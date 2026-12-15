@@ -173,6 +173,9 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const suppressSalePopupRef = useRef<boolean>(false);
   const saleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastStateEtagRef = useRef<string | null>(null);
+  const stateFetchInFlightRef = useRef<boolean>(false);
+  const lastStateChangeAtRef = useRef<number>(Date.now());
+  const pollErrorStreakRef = useRef<number>(0);
 
   // Synchronize state changes to localStorage
   const updateStateAndPersist = useCallback((newState: FullAuctionState) => {
@@ -431,6 +434,8 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [state.transactions, state.teams]);
 
   const fetchState = useCallback(async () => {
+    if (stateFetchInFlightRef.current) return;
+    stateFetchInFlightRef.current = true;
     try {
       const headers: Record<string, string> = {};
       if (lastStateEtagRef.current) {
@@ -438,10 +443,13 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
       const res = await adminApiFetch('/api/state', { headers });
       if (res.status === 304) {
+        pollErrorStreakRef.current = 0;
         setError(null);
         return;
       }
       if (res.ok) {
+        pollErrorStreakRef.current = 0;
+        lastStateChangeAtRef.current = Date.now();
         const nextEtag = res.headers.get('etag');
         if (nextEtag) lastStateEtagRef.current = nextEtag;
         const data: FullAuctionState = await res.json();
@@ -450,6 +458,8 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
           setError(null);
           return;
         }
+      } else {
+        pollErrorStreakRef.current = Math.min(pollErrorStreakRef.current + 1, 4);
       }
 
       // If /api/state failed (e.g. running statically on Netlify without Node backend),
@@ -470,10 +480,12 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         }
       }
     } catch (err: any) {
+      pollErrorStreakRef.current = Math.min(pollErrorStreakRef.current + 1, 4);
       // Running on Netlify or offline without server
       // State is already loaded from DEFAULT_AUCTION_STATE or localStorage!
       // Do not blank out the UI or crash.
     } finally {
+      stateFetchInFlightRef.current = false;
       setLoading(false);
       if (!initialFetchDoneRef.current) {
         prevTxIdsRef.current = new Set((stateRef.current.transactions || []).map((t) => t.id));
@@ -483,30 +495,57 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [updateStateAndPersist]);
 
-  // Real-time synchronization polling every 2.5 seconds.
-  // Pauses when the browser tab is hidden/frozen/backgrounded to reduce server load
-  // for viewers who are not watching, and resumes (with an immediate fetch) when visible.
+  // Adaptive real-time polling:
+  // - 2.5s–3.1s (randomized jitter to avoid thundering-herd spikes) when active
+  // - 5s when idle (no active bidding & no change for >45s)
+  // - Exponential backoff (up to 15s) on server errors/sleep
+  // - Pauses completely when tab is hidden/backgrounded
   useEffect(() => {
-    let intervalId: number | null = null;
+    let timeoutId: number | null = null;
+    let isPollingActive = false;
+    let cancelled = false;
 
     const stopPolling = () => {
-      if (intervalId !== null) {
-        window.clearInterval(intervalId);
-        intervalId = null;
+      isPollingActive = false;
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
       }
     };
 
-    const startPolling = () => {
-      if (document.visibilityState !== 'visible') return;
-      if (intervalId !== null) return; // already running
-      void fetchState();
-      intervalId = window.setInterval(() => {
-        if (document.visibilityState !== 'visible') {
+    const nextPollDelayMs = () => {
+      const streak = pollErrorStreakRef.current;
+      if (streak > 0) {
+        return Math.min(15000, 3500 * Math.pow(2, streak - 1)) + Math.floor(Math.random() * 600);
+      }
+      const idleMs = Date.now() - lastStateChangeAtRef.current;
+      const isIdle = !stateRef.current.bidding?.isActive && idleMs > 45000;
+      const base = isIdle ? 5000 : 2500;
+      return base + Math.floor(Math.random() * 600);
+    };
+
+    const scheduleNext = () => {
+      if (cancelled || !isPollingActive || document.visibilityState !== 'visible') return;
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+      timeoutId = window.setTimeout(async () => {
+        timeoutId = null;
+        if (cancelled || !isPollingActive || document.visibilityState !== 'visible') {
           stopPolling();
           return;
         }
-        void fetchState();
-      }, 2500);
+        await fetchState();
+        scheduleNext();
+      }, nextPollDelayMs());
+    };
+
+    const startPolling = () => {
+      if (cancelled || isPollingActive || document.visibilityState !== 'visible') return;
+      isPollingActive = true;
+      void fetchState().finally(() => {
+        scheduleNext();
+      });
     };
 
     const handleVisibility = () => {
@@ -524,6 +563,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     window.addEventListener('focus', handleVisibility);
 
     return () => {
+      cancelled = true;
       stopPolling();
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('pageshow', handleVisibility);
@@ -814,6 +854,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       name: teamData.name || 'NEW TEAM',
       shortCode: teamData.shortCode || 'NT',
       color: teamData.color || '#4f46e5',
+      logo: typeof teamData.logo === 'string' && teamData.logo.trim() ? teamData.logo.trim() : undefined,
       badgeBg: '#e0e7ff',
       badgeText: '#3730a3',
       startingPoints: teamData.startingPoints || stateRef.current.settings.startingPoints || 100000,

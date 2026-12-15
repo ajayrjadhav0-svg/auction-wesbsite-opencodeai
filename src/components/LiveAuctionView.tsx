@@ -237,7 +237,11 @@ export const LiveAuctionView: React.FC = () => {
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-white font-['Outfit'] font-black text-xs sm:text-sm shadow-sm"
                         style={{ backgroundColor: soldTeam.color }}
                       >
-                        <span className="font-mono text-[10px] opacity-90">{soldTeam.shortCode}</span>
+                        {soldTeam.logo ? (
+                          <img src={soldTeam.logo} alt={soldTeam.name} referrerPolicy="no-referrer" className="w-5 h-5 rounded-md object-cover bg-white shrink-0" />
+                        ) : (
+                          <span className="font-mono text-[10px] opacity-90">{soldTeam.shortCode}</span>
+                        )}
                         <span>{soldTeam.name}</span>
                       </span>
                       <span className="text-slate-600 font-semibold text-xs sm:text-sm">for</span>

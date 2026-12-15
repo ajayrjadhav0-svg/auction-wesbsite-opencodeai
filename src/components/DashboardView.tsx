@@ -24,6 +24,7 @@ import { formatINR, formatPoints, formatTransactionTime, getRoleBadgeStyle, getT
 import { ActiveNav, Player, Team } from '../types';
 import { ImageCropModal } from './ImageCropModal';
 import { EditPlayerModal } from './admin/EditPlayerModal';
+import { TeamBadge } from './TeamBadge';
 
 interface DashboardViewProps {
   onNavigate: (nav: ActiveNav) => void;
@@ -249,7 +250,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        setCropTargetImage(currentPlayer.photoUrl || '');
+                        setCropTargetImage(currentPlayer.photoUrl || currentPlayer.photo || '');
                         setCropTargetPlayerId(currentPlayer.id);
                         setIsCropModalOpen(true);
                       }}
@@ -311,12 +312,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <div className="mt-1 flex items-center gap-2">
                   {leadingTeam ? (
                     <>
-                      <div
-                        className="w-7 h-7 rounded-lg flex items-center justify-center font-black text-xs text-white shadow-xs shrink-0"
-                        style={{ backgroundColor: leadingTeam.color }}
-                      >
-                        {leadingTeam.short}
-                      </div>
+                      <TeamBadge team={leadingTeam} sizeClass="w-7 h-7 rounded-lg shadow-xs" textClass="text-xs" />
                       <div className="min-w-0">
                         <h4 className="font-['Outfit'] font-black text-sm text-slate-900 truncate">
                           {leadingTeam.name}
@@ -409,12 +405,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         {/* Team Name */}
                         <td className="py-2 px-3">
                           <div className="flex items-center gap-2">
-                            <div
-                              className="w-6 h-6 rounded-md flex items-center justify-center text-white font-black text-[10px] shadow-2xs shrink-0"
-                              style={{ backgroundColor: team.color }}
-                            >
-                              {team.short}
-                            </div>
+                            <TeamBadge team={team} sizeClass="w-6 h-6 rounded-md shadow-2xs" textClass="text-[10px]" />
                             <span className="font-bold text-slate-900 text-xs font-['Outfit'] truncate max-w-[105px] group-hover:text-indigo-600 transition-colors">
                               {team.name}
                             </span>
@@ -708,10 +699,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           <td className="py-3 px-4">
                             {soldTeam ? (
                               <div className="flex items-center gap-2">
-                                <span
-                                  className="w-2.5 h-2.5 rounded-full"
-                                  style={{ backgroundColor: soldTeam.color }}
-                                />
+                                {soldTeam.logo ? (
+                                  <img src={soldTeam.logo} alt={soldTeam.name} referrerPolicy="no-referrer" className="w-5 h-5 rounded-md object-cover shrink-0 border border-slate-200" />
+                                ) : (
+                                  <span
+                                    className="w-2.5 h-2.5 rounded-full"
+                                    style={{ backgroundColor: soldTeam.color }}
+                                  />
+                                )}
                                 <span className="font-bold text-slate-800 font-['Outfit']">
                                   {soldTeam.name}
                                 </span>
@@ -809,6 +804,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         onClose={() => {
           setIsCropModalOpen(false);
           setCropTargetPlayerId(null);
+          setCropTargetImage('');
         }}
         onCropComplete={async (croppedDataUrl) => {
           if (cropTargetPlayerId) {
@@ -820,6 +816,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           }
           setIsCropModalOpen(false);
           setCropTargetPlayerId(null);
+          setCropTargetImage('');
         }}
       />
     </div>

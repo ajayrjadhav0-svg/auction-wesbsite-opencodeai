@@ -41,6 +41,7 @@ import { BackupRestoreCard } from './admin/BackupRestoreCard';
 import { AdminAccessGate } from './admin/AdminAccessGate';
 import { TotpSetupCard } from './admin/TotpSetupCard';
 import { EditLeagueModal } from './admin/EditLeagueModal';
+import { TeamBadge } from './TeamBadge';
 
 const AuctionExportModal = lazy(() =>
   import('./AuctionExportModal').then((m) => ({ default: m.AuctionExportModal }))
@@ -136,16 +137,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
     ? players.find((p) => p.id === state.bidding.currentPlayerId)
     : undefined;
 
-  // Resolve player in the unified auction desk (by input or falling back to current stage player)
+  // Resolve player in the unified auction desk (by input or falling back to current stage player when input is empty)
   const resolvedPlayer = useMemo(() => {
-    if (!playerInput.trim()) return currentStagePlayer || null;
-    const clean = playerInput.trim().toUpperCase();
+    const raw = playerInput.trim();
+    if (!raw) return currentStagePlayer || null;
+    const clean = raw.toUpperCase();
     const byId = players.find((p) => String(p.id) === clean);
     if (byId) return byId;
+    const bySr = players.find((p) => p.srNo !== undefined && String(p.srNo) === clean);
+    if (bySr) return bySr;
     const byCode = players.find((p) => p.code.toUpperCase() === clean);
     if (byCode) return byCode;
+    const codeNumMatch = clean.match(/^P0*(\d+)$/);
+    if (codeNumMatch) {
+      const numStr = codeNumMatch[1];
+      const byCodeNum = players.find(
+        (p) => String(p.id) === numStr || (p.srNo !== undefined && String(p.srNo) === numStr)
+      );
+      if (byCodeNum) return byCodeNum;
+    }
     const byName = players.find((p) => p.name.toUpperCase().includes(clean));
-    return byName || currentStagePlayer || null;
+    return byName || null;
   }, [playerInput, players, currentStagePlayer]);
 
   // Resolve selected team to sell to
@@ -485,11 +497,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
           {/* LEFT: PLAYER SELECTION & PREVIEW */}
           <div className="lg:col-span-5 space-y-3.5 flex flex-col justify-between">
             <div className="space-y-3">
-              {/* Player Search / ID Input */}
+              {/* Player Search / ID Input (Enter key or Enter button puts player straight onto stage) */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
-                    Player ID, Code or Name
+                  <label htmlFor="input-auction-player" className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                    Player ID, SR No, Code or Name
                   </label>
                   {resolvedPlayer && (
                     <span className="text-[11px] font-mono font-bold text-indigo-600">
@@ -497,26 +509,46 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
                     </span>
                   )}
                 </div>
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="input-auction-player"
-                    type="text"
-                    value={playerInput}
-                    onChange={(e) => setPlayerInput(e.target.value)}
-                    placeholder="e.g. 5, P005, or Virat..."
-                    className="w-full pl-9 pr-9 py-2.5 rounded-2xl bg-slate-50 border border-slate-300 text-slate-900 text-sm font-bold focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none uppercase"
-                  />
-                  {playerInput && (
-                    <button
-                      onClick={() => setPlayerInput('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
-                      title="Clear search"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleEnterPlayerToHammer();
+                  }}
+                  className="flex items-center gap-2"
+                >
+                  <div className="relative flex-1 min-w-0">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="input-auction-player"
+                      type="text"
+                      value={playerInput}
+                      onChange={(e) => setPlayerInput(e.target.value)}
+                      onFocus={(e) => e.currentTarget.select()}
+                      placeholder="Type ID/SR No (e.g. 5) & press Enter..."
+                      className="w-full pl-9 pr-9 py-2.5 rounded-2xl bg-slate-50 border border-slate-300 text-slate-900 text-sm font-bold focus:bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none uppercase"
+                    />
+                    {playerInput && (
+                      <button
+                        type="button"
+                        onClick={() => setPlayerInput('')}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                        title="Clear search"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    id="btn-admin-quick-enter-stage"
+                    type="submit"
+                    disabled={!resolvedPlayer}
+                    title="Put entered player onto live auction stage (or press Enter)"
+                    className="px-4 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-200 disabled:text-slate-400 text-white font-['Outfit'] font-black text-xs uppercase tracking-wider shadow-xs transition-all flex items-center gap-1.5 shrink-0 cursor-pointer disabled:cursor-not-allowed active:scale-95"
+                  >
+                    <Gavel className="w-3.5 h-3.5" />
+                    <span>Enter</span>
+                  </button>
+                </form>
               </div>
 
               {/* Resolved Player Card */}
@@ -691,10 +723,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
                             : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-100'
                         }`}
                       >
-                        <span
-                          className="w-2.5 h-2.5 rounded-full"
-                          style={{ backgroundColor: t.color }}
-                        />
+                        {t.logo ? (
+                          <img src={t.logo} alt={t.name} referrerPolicy="no-referrer" className="w-4 h-4 rounded-full object-cover shrink-0" />
+                        ) : (
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: t.color }}
+                          />
+                        )}
                         <span>{t.shortCode}</span>
                       </button>
                     );
@@ -856,12 +892,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
                   {/* Top Bar with Badge, Name and Edit Button */}
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <div
-                        className="w-8 h-8 rounded-xl flex items-center justify-center font-['Outfit'] font-black text-xs text-white shadow-2xs shrink-0"
-                        style={{ backgroundColor: team.color }}
-                      >
-                        {team.shortCode}
-                      </div>
+                      <TeamBadge team={team} sizeClass="w-8 h-8 rounded-xl shadow-2xs" textClass="text-xs" />
                       <h4
                         onClick={() => setTeamToEdit(team)}
                         className="font-['Outfit'] font-black text-sm text-slate-900 truncate hover:text-indigo-600 cursor-pointer flex items-center gap-1.5"

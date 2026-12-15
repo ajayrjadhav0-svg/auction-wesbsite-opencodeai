@@ -10,7 +10,7 @@ interface SoldPopupProps {
       soldPrice: number;
       role?: string;
     };
-    team: { name: string; shortCode: string; color: string } | null;
+    team: { name: string; shortCode: string; color: string; logo?: string } | null;
   };
   onClose: () => void;
 }
@@ -68,12 +68,18 @@ export const SoldPopup: React.FC<SoldPopupProps> = ({ recentSale, onClose }) => 
           </div>
 
           <div className="flex items-center justify-center gap-3">
-            <div
-              className="w-12 h-12 rounded-2xl flex items-center justify-center font-['Outfit'] font-black text-sm text-white shadow-md shrink-0"
-              style={{ backgroundColor: teamColor }}
-            >
-              {teamShort}
-            </div>
+            {team?.logo ? (
+              <div className="w-12 h-12 rounded-2xl overflow-hidden bg-white border border-slate-200 shadow-md shrink-0">
+                <img src={team.logo} alt={teamName} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+              </div>
+            ) : (
+              <div
+                className="w-12 h-12 rounded-2xl flex items-center justify-center font-['Outfit'] font-black text-sm text-white shadow-md shrink-0"
+                style={{ backgroundColor: teamColor }}
+              >
+                {teamShort}
+              </div>
+            )}
             <div className="text-left">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                 Sold To

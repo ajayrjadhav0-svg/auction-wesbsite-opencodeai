@@ -11,7 +11,7 @@ export const DEFAULT_AUCTION_STATE: FullAuctionState = {
     "auctionBudget": 100000,
     "freePoints": 0,
     "extraPointsAllowed": true,
-    "extraPointsPenaltyRate": 1,
+    "extraPointsPenaltyRate": 0.5,
     "minBidIncrement": 500,
     "defaultReservePrice": 500,
     "tournamentLogo": ""

@@ -10,8 +10,9 @@ export const DEFAULT_SETTINGS: TournamentSettings = {
   auctionBudget: 100000,
   freePoints: 0,
   extraPointsAllowed: true,
-  extraPointsPenaltyRate: 1, // 1 cash or penalty unit per point over budget
+  extraPointsPenaltyRate: 0.5, // 0.5 cash or penalty unit per point over budget
   minBidIncrement: 500,
+  defaultReservePrice: 0,
   tournamentLogo: undefined,
 };
 

@@ -15,6 +15,7 @@ import {
   Users,
   Pencil,
   RefreshCw,
+  Crop,
 } from 'lucide-react';
 import { ImportPlayerRow, PlayerRole } from '../../types';
 import { compressImageFile, compressImageDataUri } from '../../utils/imageUtils';
@@ -29,6 +30,7 @@ import {
   ImportFieldSelection,
 } from '../../utils/csvPlayers';
 import { PlayerAvatar } from '../PlayerAvatar';
+import { ImageCropModal } from '../ImageCropModal';
 import { extractNameFromFilename, normalizeNameKey, normalizePhotoValue } from '../../utils/photoUtils';
 
 interface CsvUploadModalProps {
@@ -59,6 +61,7 @@ export const CsvUploadModal: React.FC<CsvUploadModalProps> = ({
   const [isFetchingLinks, setIsFetchingLinks] = useState(false);
   const [fetchProgress, setFetchProgress] = useState<{ done: number; total: number } | null>(null);
   const [fetchSummaryMsg, setFetchSummaryMsg] = useState('');
+  const [isCropModalOpen, setIsCropModalOpen] = useState(false);
   const photoMultiInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
@@ -77,6 +80,7 @@ export const CsvUploadModal: React.FC<CsvUploadModalProps> = ({
       setIsFetchingLinks(false);
       setFetchProgress(null);
       setFetchSummaryMsg('');
+      setIsCropModalOpen(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   }, [isOpen]);
@@ -615,14 +619,24 @@ export const CsvUploadModal: React.FC<CsvUploadModalProps> = ({
                   </div>
 
                   {photoRow.photoUrl && (
-                    <button
-                      type="button"
-                      onClick={() => updateRow(photoRow.key, { photoUrl: '' })}
-                      className="text-xs text-rose-600 hover:underline font-bold flex items-center gap-1"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Remove
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setIsCropModalOpen(true)}
+                        className="px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <Crop className="w-3.5 h-3.5" />
+                        <span>Crop & Adjust</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateRow(photoRow.key, { photoUrl: '' })}
+                        className="text-xs text-rose-600 hover:underline font-bold flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Remove
+                      </button>
+                    </>
                   )}
                 </div>
 
@@ -843,6 +857,19 @@ export const CsvUploadModal: React.FC<CsvUploadModalProps> = ({
           </>
         )}
       </div>
+
+      {photoRow && (
+        <ImageCropModal
+          isOpen={isCropModalOpen}
+          imageSrc={photoRow.photoUrl || ''}
+          onClose={() => setIsCropModalOpen(false)}
+          onCropComplete={(croppedDataUrl) => {
+            updateRow(photoRow.key, { photoUrl: croppedDataUrl });
+            setIsCropModalOpen(false);
+          }}
+          title={`Crop Photo - ${photoRow.name || 'Player'}`}
+        />
+      )}
     </div>
   );
 };
