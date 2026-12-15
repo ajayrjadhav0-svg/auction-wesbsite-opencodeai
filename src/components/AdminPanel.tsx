@@ -62,6 +62,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
     addTeam,
     updateTeam,
     deleteTeam,
+    assignTeamIcon,
+    removeTeamIcon,
     selectAuctionPlayer,
     sellPlayer,
     markUnsold,
@@ -1585,7 +1587,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
       {/* 4. Team Squad Roster Modal */}
       <TeamSquadModal
         isOpen={!!teamToViewSquad}
-        team={teamToViewSquad}
+        team={teamToViewSquad ? state.teams.find((t) => t.id === teamToViewSquad.id) || teamToViewSquad : null}
         players={state.players}
         settings={state.settings}
         onClose={() => setTeamToViewSquad(null)}
@@ -1593,6 +1595,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ onSelectNav }) => {
           const ok = await reopenPlayer(playerId);
           return ok;
         }}
+        onAssignIcon={assignTeamIcon}
+        onRemoveIcon={removeTeamIcon}
       />
 
       {/* 5. Add New Player Modal */}

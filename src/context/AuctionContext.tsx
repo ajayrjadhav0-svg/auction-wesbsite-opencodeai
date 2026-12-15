@@ -23,6 +23,8 @@ import {
   clientUpdateSettings,
   clientResetAuction,
   clientCreateNewAuction,
+  clientAssignTeamIcon,
+  clientRemoveTeamIcon,
   recalculateAllTeams,
 } from '../utils/clientAuctionEngine';
 import { SoldPopup } from '../components/SoldPopup';
@@ -85,6 +87,8 @@ interface AuctionContextType {
   addTeam: (team: Partial<Team>) => Promise<boolean>;
   updateTeam: (id: string, team: Partial<Team>) => Promise<boolean>;
   deleteTeam: (id: string) => Promise<boolean>;
+  assignTeamIcon: (teamId: string, playerId: number, iconPrice?: number) => Promise<boolean>;
+  removeTeamIcon: (teamId: string, playerId: number) => Promise<boolean>;
   resetAuction: (mode: 'official' | 'pre-auction' | 'clear' | 'clear-players') => Promise<void>;
   createNewAuction: (config: CreateNewAuctionConfig) => Promise<boolean>;
   clearAllPlayers: () => Promise<boolean>;
@@ -948,6 +952,66 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return true;
   };
 
+  const assignTeamIcon = async (
+    teamId: string,
+    playerId: number,
+    iconPrice?: number
+  ): Promise<boolean> => {
+    if (!requireAdmin('assign team icon players')) return false;
+    const result = clientAssignTeamIcon(stateRef.current, teamId, playerId, iconPrice);
+    if (!result.success) {
+      showNotification('error', result.message);
+      return false;
+    }
+    updateStateAndPersist(result.state);
+    showNotification('success', result.message);
+
+    try {
+      const res = await adminApiFetch(`/api/teams/${encodeURIComponent(teamId)}/icons`, {
+        method: 'POST',
+        headers: adminAuthHeaders(),
+        body: JSON.stringify({ playerId, iconPrice }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.state) {
+          updateStateAndPersist(data.state);
+        }
+      }
+    } catch {}
+
+    return true;
+  };
+
+  const removeTeamIcon = async (teamId: string, playerId: number): Promise<boolean> => {
+    if (!requireAdmin('remove team icon players')) return false;
+    const result = clientRemoveTeamIcon(stateRef.current, playerId);
+    if (!result.success) {
+      showNotification('error', result.message);
+      return false;
+    }
+    updateStateAndPersist(result.state);
+    showNotification('success', result.message);
+
+    try {
+      const res = await adminApiFetch(
+        `/api/teams/${encodeURIComponent(teamId)}/icons/${playerId}`,
+        {
+          method: 'DELETE',
+          headers: adminAuthHeaders(),
+        }
+      );
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.state) {
+          updateStateAndPersist(data.state);
+        }
+      }
+    } catch {}
+
+    return true;
+  };
+
   const resetAuction = async (mode: 'official' | 'pre-auction' | 'clear' | 'clear-players') => {
     if (!requireAdmin('reset the auction')) return;
     if (mode === 'clear-players') {
@@ -1683,6 +1747,8 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addTeam,
         updateTeam,
         deleteTeam,
+        assignTeamIcon,
+        removeTeamIcon,
         resetAuction,
         createNewAuction,
         clearAllPlayers,

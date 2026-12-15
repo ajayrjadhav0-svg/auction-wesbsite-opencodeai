@@ -94,21 +94,16 @@ class AuctionDatabase {
               p.village = '';
               needsSave = true;
             }
-            if (p.isIcon || p.status === 'ICON') {
-              p.isIcon = false;
-              if (p.status === 'ICON') {
-                p.status = 'AVAILABLE';
-                p.soldToTeamId = null;
-                p.soldPrice = 0;
-              }
+            if (p.status === 'ICON') {
+              p.isIcon = true;
+              p.status = 'SOLD';
               needsSave = true;
             }
           });
 
-          // Remove pre-allocated icon transactions and strip legacy fields
+          // Strip legacy fields on transactions
           if (parsed.transactions) {
             const originalLength = parsed.transactions.length;
-            parsed.transactions = parsed.transactions.filter((t: AuctionTransaction) => !t.isIcon && t.timestamp !== 'Pre-Auction Allocation');
             parsed.transactions.forEach((t: any) => {
               if (t.village) {
                 delete t.village;
@@ -154,7 +149,7 @@ class AuctionDatabase {
                 teamName: team?.name || 'Franchise Team',
                 soldPrice: p.soldPrice || 0,
                 committeeCharge: 0,
-                isIcon: false,
+                isIcon: Boolean(p.isIcon),
               });
               needsSave = true;
             }
@@ -386,10 +381,12 @@ class AuctionDatabase {
     total: Player[];
   } {
     const squad = this.state.players.filter(p => p.soldToTeamId === teamId);
+    const icons = squad.filter(p => p.isIcon);
+    const auctionPlayers = squad.filter(p => !p.isIcon);
 
     return {
-      icons: [],
-      auctionPlayers: squad,
+      icons,
+      auctionPlayers,
       total: squad,
     };
   }
@@ -399,6 +396,9 @@ class AuctionDatabase {
 
     this.state.teams = this.state.teams.map(team => {
       const squad = this.state.players.filter(p => p.soldToTeamId === team.id);
+      const icons = squad.filter(p => p.isIcon);
+      const auctionPlayers = squad.filter(p => !p.isIcon);
+      const iconCost = icons.reduce((sum, p) => sum + (p.soldPrice || 0), 0);
       const totalPointsSpent = squad.reduce((sum, p) => sum + p.soldPrice, 0);
 
       const effectiveBudget = (team.startingPoints || settings.startingPoints) + (settings.freePoints || 0);
@@ -431,9 +431,9 @@ class AuctionDatabase {
       return {
         ...team,
         totalPlayers: totalCount,
-        iconPlayersCount: 0,
-        auctionPlayersCount: totalCount,
-        iconCost: 0,
+        iconPlayersCount: icons.length,
+        auctionPlayersCount: auctionPlayers.length,
+        iconCost,
         auctionBudget: effectiveBudget,
         totalPointsSpent,
         pointsRemaining,
@@ -511,6 +511,103 @@ class AuctionDatabase {
     this.recalculateAllTeams();
     this.saveToDisk();
     return { success: true, message: `Team ${team.name} updated successfully.` };
+  }
+
+  public assignTeamIcon(
+    teamId: string,
+    playerId: number,
+    iconPrice?: number
+  ): { success: boolean; message: string; state?: FullAuctionState } {
+    const team = this.getTeam(teamId);
+    if (!team) return { success: false, message: 'Team not found.' };
+
+    const player = this.getPlayer(playerId);
+    if (!player) return { success: false, message: 'Player not found.' };
+
+    if (player.soldToTeamId && player.soldToTeamId !== teamId) {
+      const otherTeam = this.getTeam(player.soldToTeamId);
+      return {
+        success: false,
+        message: `${player.name} is already in ${otherTeam?.name || player.soldToTeamId}.`,
+      };
+    }
+
+    const maxSquad = this.state.settings.maxSquadSize || 15;
+    const alreadyInTeam = player.soldToTeamId === teamId;
+    if (!alreadyInTeam && team.totalPlayers >= maxSquad) {
+      return {
+        success: false,
+        message: `${team.name} already has ${team.totalPlayers}/${maxSquad} squad slots filled.`,
+      };
+    }
+
+    const price =
+      typeof iconPrice === 'number' && !isNaN(iconPrice) && iconPrice >= 0
+        ? iconPrice
+        : Math.max(0, Number(this.state.settings.iconCostPerPlayer || 0));
+
+    player.isIcon = true;
+    player.status = 'SOLD';
+    player.soldToTeamId = teamId;
+    player.soldPrice = price;
+    player.soldAt = new Date().toISOString();
+
+    this.recalculateAllTeams();
+    const updatedTeam = this.getTeam(teamId)!;
+
+    // Replace any existing transaction for this player so history stays in sync
+    this.state.transactions = this.state.transactions.filter(t => t.playerId !== player.id);
+    this.state.transactions.unshift({
+      id: `tx-icon-${Date.now()}-${player.id}`,
+      timestamp: player.soldAt,
+      auctionOrder: this.state.transactions.length + 1,
+      playerId: player.id,
+      playerName: player.name,
+      role: player.role,
+      teamId: team.id,
+      teamName: team.name,
+      soldPrice: price,
+      committeeCharge: updatedTeam.committeeCash,
+      isIcon: true,
+    });
+
+    if (this.state.bidding.currentPlayerId === player.id) {
+      const nextAvail = this.state.players.find(p => p.status === 'AVAILABLE');
+      if (nextAvail) {
+        this.state.bidding.currentPlayerId = nextAvail.id;
+        this.state.bidding.currentBid = this.state.settings.defaultReservePrice || 500;
+        this.state.bidding.selectedTeamId = null;
+        this.state.bidding.bidHistory = [];
+      }
+    }
+
+    this.saveToDisk();
+    return {
+      success: true,
+      message: `${player.name} assigned as Icon Player for ${team.name}!`,
+      state: this.state,
+    };
+  }
+
+  public removeTeamIcon(playerId: number): { success: boolean; message: string; state?: FullAuctionState } {
+    const player = this.getPlayer(playerId);
+    if (!player) return { success: false, message: 'Player not found.' };
+
+    player.isIcon = false;
+    player.status = 'AVAILABLE';
+    player.soldToTeamId = null;
+    player.soldPrice = 0;
+    player.soldAt = undefined;
+
+    this.state.transactions = this.state.transactions.filter(t => t.playerId !== playerId);
+
+    this.recalculateAllTeams();
+    this.saveToDisk();
+    return {
+      success: true,
+      message: `${player.name} removed as Icon and returned to Available pool.`,
+      state: this.state,
+    };
   }
 
   public deleteTeam(teamId: string): { success: boolean; message: string } {
@@ -670,6 +767,7 @@ class AuctionDatabase {
     player.soldToTeamId = null;
     player.soldPrice = 0;
     player.soldAt = undefined;
+    player.isIcon = false;
 
     this.state.transactions = this.state.transactions.filter(t => t.playerId !== playerId);
 

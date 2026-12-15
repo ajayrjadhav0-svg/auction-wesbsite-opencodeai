@@ -43,6 +43,9 @@ export function recalculateAllTeams(
 ): { updatedTeams: Team[]; summary: DashboardSummary } {
   const updatedTeams = teams.map((team) => {
     const squad = players.filter((p) => p.soldToTeamId === team.id);
+    const icons = squad.filter((p) => p.isIcon);
+    const auctionPlayers = squad.filter((p) => !p.isIcon);
+    const iconCost = icons.reduce((sum, p) => sum + (p.soldPrice || 0), 0);
     const totalPointsSpent = squad.reduce((sum, p) => sum + (p.soldPrice || 0), 0);
 
     const effectiveBudget = (team.startingPoints || settings.startingPoints || 100000) + (settings.freePoints || 0);
@@ -73,9 +76,9 @@ export function recalculateAllTeams(
     return {
       ...team,
       totalPlayers: totalCount,
-      iconPlayersCount: 0,
-      auctionPlayersCount: totalCount,
-      iconCost: 0,
+      iconPlayersCount: icons.length,
+      auctionPlayersCount: auctionPlayers.length,
+      iconCost,
       auctionBudget: effectiveBudget,
       totalPointsSpent,
       pointsRemaining,
@@ -250,6 +253,7 @@ export function clientReopenPlayer(
         soldToTeamId: null,
         soldPrice: 0,
         soldAt: undefined,
+        isIcon: false,
       };
     }
     return p;
@@ -278,6 +282,135 @@ export function clientReopenPlayer(
     success: true,
     state: newState,
     message: `Reopened ${player.name} back to Available pool and brought to hammer!`,
+  };
+}
+
+export function clientAssignTeamIcon(
+  state: FullAuctionState,
+  teamId: string,
+  playerId: number,
+  iconPrice?: number
+): { success: boolean; state: FullAuctionState; message: string } {
+  const team = state.teams.find((t) => t.id === teamId);
+  if (!team) return { success: false, state, message: 'Team not found.' };
+
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player) return { success: false, state, message: 'Player not found.' };
+
+  if (player.soldToTeamId && player.soldToTeamId !== teamId) {
+    const other = state.teams.find((t) => t.id === player.soldToTeamId);
+    return {
+      success: false,
+      state,
+      message: `${player.name} is already in ${other?.name || player.soldToTeamId}.`,
+    };
+  }
+
+  const maxSquad = state.settings.maxSquadSize || 15;
+  if (player.soldToTeamId !== teamId && team.totalPlayers >= maxSquad) {
+    return {
+      success: false,
+      state,
+      message: `${team.name} already has ${team.totalPlayers}/${maxSquad} squad slots filled.`,
+    };
+  }
+
+  const price =
+    typeof iconPrice === 'number' && !isNaN(iconPrice) && iconPrice >= 0
+      ? iconPrice
+      : Math.max(0, Number(state.settings.iconCostPerPlayer || 0));
+  const soldAt = new Date().toISOString();
+
+  const updatedPlayers = state.players.map((p) =>
+    p.id === playerId
+      ? {
+          ...p,
+          isIcon: true,
+          status: 'SOLD' as const,
+          soldToTeamId: teamId,
+          soldPrice: price,
+          soldAt,
+        }
+      : p
+  );
+
+  const { updatedTeams, summary } = recalculateAllTeams(state.teams, updatedPlayers, state.settings);
+  const updatedTeam = updatedTeams.find((t) => t.id === teamId);
+  const filteredTx = (state.transactions || []).filter((t) => t.playerId !== playerId);
+  const newTx: AuctionTransaction = {
+    id: `tx-icon-${Date.now()}-${playerId}`,
+    timestamp: soldAt,
+    auctionOrder: filteredTx.length + 1,
+    playerId: player.id,
+    playerName: player.name,
+    role: player.role,
+    teamId: team.id,
+    teamName: team.name,
+    soldPrice: price,
+    committeeCharge: updatedTeam?.committeeCash || 0,
+  };
+
+  let nextBidding = state.bidding;
+  if (state.bidding.currentPlayerId === playerId) {
+    const nextAvail = updatedPlayers.find((p) => p.status === 'AVAILABLE');
+    if (nextAvail) {
+      nextBidding = {
+        ...state.bidding,
+        currentPlayerId: nextAvail.id,
+        currentBid: state.settings.defaultReservePrice || 500,
+        selectedTeamId: null,
+        bidHistory: [],
+      };
+    }
+  }
+
+  return {
+    success: true,
+    state: {
+      ...state,
+      players: updatedPlayers,
+      teams: updatedTeams,
+      transactions: [newTx, ...filteredTx],
+      summary,
+      bidding: nextBidding,
+    },
+    message: `${player.name} assigned as Icon Player for ${team.name}!`,
+  };
+}
+
+export function clientRemoveTeamIcon(
+  state: FullAuctionState,
+  playerId: number
+): { success: boolean; state: FullAuctionState; message: string } {
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player) return { success: false, state, message: 'Player not found.' };
+
+  const updatedPlayers = state.players.map((p) =>
+    p.id === playerId
+      ? {
+          ...p,
+          isIcon: false,
+          status: 'AVAILABLE' as const,
+          soldToTeamId: null,
+          soldPrice: 0,
+          soldAt: undefined,
+        }
+      : p
+  );
+
+  const updatedTransactions = (state.transactions || []).filter((t) => t.playerId !== playerId);
+  const { updatedTeams, summary } = recalculateAllTeams(state.teams, updatedPlayers, state.settings);
+
+  return {
+    success: true,
+    state: {
+      ...state,
+      players: updatedPlayers,
+      teams: updatedTeams,
+      transactions: updatedTransactions,
+      summary,
+    },
+    message: `${player.name} removed as Icon and returned to Available pool.`,
   };
 }
 

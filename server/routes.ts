@@ -436,6 +436,35 @@ apiRouter.get('/teams/:id/squad', (req: Request, res: Response) => {
   res.json(squad);
 });
 
+// POST assign an Icon player to a team squad (Admin)
+apiRouter.post('/teams/:id/icons', (req: Request, res: Response) => {
+  const { playerId, iconPrice } = req.body || {};
+  if (!playerId) {
+    return res.status(400).json({ error: 'playerId is required' });
+  }
+  const result = db.assignTeamIcon(
+    req.params.id,
+    Number(playerId),
+    iconPrice !== undefined ? Number(iconPrice) : undefined
+  );
+  if (result.success) {
+    appendAudit('team.assign_icon', { teamId: String(req.params.id), playerId: Number(playerId), iconPrice });
+    return res.json(result);
+  }
+  return res.status(400).json({ error: result.message });
+});
+
+// DELETE remove an Icon player from a team squad back to Available pool (Admin)
+apiRouter.delete('/teams/:id/icons/:playerId', (req: Request, res: Response) => {
+  const playerId = Number(req.params.playerId);
+  const result = db.removeTeamIcon(playerId);
+  if (result.success) {
+    appendAudit('team.remove_icon', { teamId: String(req.params.id), playerId });
+    return res.json(result);
+  }
+  return res.status(400).json({ error: result.message });
+});
+
 // POST add a new team (Admin)
 apiRouter.post('/teams', (req: Request, res: Response) => {
   const result = db.addTeam(req.body);

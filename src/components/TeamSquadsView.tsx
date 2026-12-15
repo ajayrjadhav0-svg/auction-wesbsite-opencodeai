@@ -10,6 +10,8 @@ import {
   ChevronRight,
   ChevronDown,
   Share2,
+  Star,
+  Trash2,
 } from 'lucide-react';
 import { useAuction } from '../context/AuctionContext';
 import { Team, Player } from '../types';
@@ -20,6 +22,7 @@ import {
   getTeamStatusBadge,
 } from '../utils/formatters';
 import { TeamBadge } from './TeamBadge';
+import { IconPlayerPicker } from './admin/IconPlayerPicker';
 
 interface TeamSquadsViewProps {
   initialTeamId?: string;
@@ -28,7 +31,7 @@ interface TeamSquadsViewProps {
 export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
   initialTeamId,
 }) => {
-  const { state, showNotification } = useAuction();
+  const { state, role, assignTeamIcon, removeTeamIcon, showNotification } = useAuction();
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
 
   const teams = state?.teams || [];
@@ -48,8 +51,10 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
   const { players, settings } = state;
   const currentTeam = teams.find((t) => t.id === selectedTeamId) || teams[0];
 
-  // Squad players for current team
-  const squadPlayers = players.filter((p) => p.soldToTeamId === currentTeam.id);
+  // Squad players for current team (Icon players shown first)
+  const squadPlayers = [...players.filter((p) => p.soldToTeamId === currentTeam.id)].sort(
+    (a, b) => (a.isIcon === b.isIcon ? 0 : a.isIcon ? -1 : 1)
+  );
 
   const statusBadge = getTeamStatusBadge(currentTeam.status);
 
@@ -200,6 +205,16 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
         </div>
       </div>
 
+      {/* Admin Icon Player Picker */}
+      {role === 'admin' && (
+        <IconPlayerPicker
+          team={currentTeam}
+          players={players}
+          settings={settings}
+          onAssignIcon={assignTeamIcon}
+        />
+      )}
+
       {/* SQUAD SLOTS (15 SLOTS DISPLAY) */}
       <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
         <div className="p-4 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
@@ -222,6 +237,7 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
                 <th className="py-3 px-4 font-bold">PLAYER NAME</th>
                 <th className="py-3 px-3 font-bold">ROLE</th>
                 <th className="py-3 px-4 font-bold text-right">POINTS ALLOCATED</th>
+                {role === 'admin' && <th className="py-3 px-3 font-bold text-center">ACTION</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 font-medium">
@@ -251,9 +267,15 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
                             </div>
                           )}
                           <div>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <span className="font-mono text-indigo-600 text-xs">{player.code}</span>
                               <span className="text-slate-900">{player.name}</span>
+                              {player.isIcon && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-black uppercase">
+                                  <Star className="w-2.5 h-2.5 fill-current" />
+                                  ICON
+                                </span>
+                              )}
                             </div>
                             {player.village && (
                               <span className="text-[10px] text-slate-400 font-normal block">
@@ -273,6 +295,22 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
                       <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
                         {formatPoints(player.soldPrice)} pts
                       </td>
+                      {role === 'admin' && (
+                        <td className="py-3 px-3 text-center">
+                          {player.isIcon ? (
+                            <button
+                              type="button"
+                              onClick={() => void removeTeamIcon(currentTeam.id, player.id)}
+                              title="Remove Icon Player back to Available pool"
+                              className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <span className="text-slate-300">—</span>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   );
                 }
@@ -284,6 +322,7 @@ export const TeamSquadsView: React.FC<TeamSquadsViewProps> = ({
                     <td className="py-3 px-4 italic text-slate-400">Available Squad Slot</td>
                     <td className="py-3 px-3">—</td>
                     <td className="py-3 px-4 text-right font-mono text-slate-400">—</td>
+                    {role === 'admin' && <td className="py-3 px-3 text-center">—</td>}
                   </tr>
                 );
               })}

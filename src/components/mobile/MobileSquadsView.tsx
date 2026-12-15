@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { RotateCcw, ChevronDown, Share2 } from 'lucide-react';
+import { RotateCcw, ChevronDown, Share2, Star } from 'lucide-react';
 import { useAuction } from '../../context/AuctionContext';
 import { formatPoints } from '../../utils/formatters';
 import { PlayerAvatar } from '../PlayerAvatar';
 import { TeamBadge } from '../TeamBadge';
+import { IconPlayerPicker } from '../admin/IconPlayerPicker';
 
 interface MobileSquadsViewProps {
   initialTeamId?: string;
@@ -11,10 +12,11 @@ interface MobileSquadsViewProps {
 
 /** Mobile squad roster — dropdown selector to pick a team, then a simple roster list. */
 export const MobileSquadsView: React.FC<MobileSquadsViewProps> = ({ initialTeamId }) => {
-  const { state, role, reopenPlayer, showNotification } = useAuction();
+  const { state, role, reopenPlayer, assignTeamIcon, removeTeamIcon, showNotification } = useAuction();
   const teams = state?.teams || [];
   const players = state?.players || [];
-  const maxSquad = state?.settings?.maxSquadSize ?? 15;
+  const settings = state?.settings;
+  const maxSquad = settings?.maxSquadSize ?? 15;
 
   const [selectedId, setSelectedId] = useState<string>(initialTeamId || teams[0]?.id || '');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
@@ -31,7 +33,9 @@ export const MobileSquadsView: React.FC<MobileSquadsViewProps> = ({ initialTeamI
     return <div className="px-4 py-10 text-center text-sm text-slate-500">No teams configured yet.</div>;
   }
 
-  const squad = players.filter((p) => p.soldToTeamId === team.id);
+  const squad = [...players.filter((p) => p.soldToTeamId === team.id)].sort(
+    (a, b) => (a.isIcon === b.isIcon ? 0 : a.isIcon ? -1 : 1)
+  );
 
   const handleSharePdf = async () => {
     setIsGeneratingPdf(true);
@@ -112,6 +116,16 @@ export const MobileSquadsView: React.FC<MobileSquadsViewProps> = ({ initialTeamI
         </div>
       </div>
 
+      {/* Admin Icon Player Picker */}
+      {role === 'admin' && settings && (
+        <IconPlayerPicker
+          team={team}
+          players={players}
+          settings={settings}
+          onAssignIcon={assignTeamIcon}
+        />
+      )}
+
       {/* Roster */}
       {squad.length === 0 ? (
         <div className="px-4 py-10 rounded-2xl bg-white border border-dashed border-slate-300 text-center text-sm text-slate-500">
@@ -124,7 +138,15 @@ export const MobileSquadsView: React.FC<MobileSquadsViewProps> = ({ initialTeamI
               <span className="w-6 text-center font-mono text-xs text-slate-400 shrink-0">{i + 1}</span>
               <PlayerAvatar src={p.photoUrl || p.photo} name={p.name} className="w-11 h-11 shrink-0" />
               <div className="min-w-0 flex-1">
-                <p className="font-bold text-sm text-slate-900 truncate">{p.name}</p>
+                <div className="flex items-center gap-1.5">
+                  <p className="font-bold text-sm text-slate-900 truncate">{p.name}</p>
+                  {p.isIcon && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-black uppercase shrink-0">
+                      <Star className="w-2.5 h-2.5 fill-current" />
+                      ICON
+                    </span>
+                  )}
+                </div>
                 <p className="text-[11px] text-slate-500 truncate">
                   {p.role}
                   {p.village ? ` · ${p.village}` : ''}
@@ -134,11 +156,13 @@ export const MobileSquadsView: React.FC<MobileSquadsViewProps> = ({ initialTeamI
                 <p className="font-['Outfit'] font-black text-sm text-emerald-600">{formatPoints(p.soldPrice || 0)}</p>
                 {role === 'admin' && (
                   <button
-                    onClick={() => reopenPlayer(p.id)}
-                    title="Reopen player"
+                    onClick={() =>
+                      p.isIcon ? void removeTeamIcon(team.id, p.id) : void reopenPlayer(p.id)
+                    }
+                    title={p.isIcon ? 'Remove Icon' : 'Reopen player'}
                     className="mt-0.5 text-[10px] font-bold text-slate-400 hover:text-amber-600 flex items-center gap-0.5 justify-end min-h-[24px]"
                   >
-                    <RotateCcw className="w-3 h-3" /> Reopen
+                    <RotateCcw className="w-3 h-3" /> {p.isIcon ? 'Remove Icon' : 'Reopen'}
                   </button>
                 )}
               </div>
