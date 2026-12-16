@@ -161,6 +161,8 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [role, setRoleState] = useState<UserRole>('viewer');
+  const roleRef = useRef<UserRole>(role);
+  roleRef.current = role;
   const [notification, setNotification] = useState<{ type: 'success' | 'error' | 'warning'; message: string } | null>(null);
   const [recentSale, setRecentSale] = useState<{ transaction: AuctionTransaction; team: Team | null } | null>(null);
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(() => {
@@ -177,18 +179,31 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const suppressSalePopupRef = useRef<boolean>(false);
   const saleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastStateEtagRef = useRef<string | null>(null);
+  const lastRosterTagRef = useRef<string | null>(null);
+  const localPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stateFetchInFlightRef = useRef<boolean>(false);
   const lastStateChangeAtRef = useRef<number>(Date.now());
   const pollErrorStreakRef = useRef<number>(0);
 
-  // Synchronize state changes to localStorage
-  const updateStateAndPersist = useCallback((newState: FullAuctionState) => {
+  // Synchronize state changes to localStorage (debounced to avoid blocking mobile CPUs on rapid bids)
+  const updateStateAndPersist = useCallback((newState: FullAuctionState, immediate = true) => {
     setState(newState);
     stateRef.current = newState;
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(newState));
-    } catch (err) {
-      console.warn('Failed to persist to localStorage', err);
+    if (localPersistTimerRef.current) {
+      clearTimeout(localPersistTimerRef.current);
+      localPersistTimerRef.current = null;
+    }
+    const write = () => {
+      try {
+        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(stateRef.current));
+      } catch (err) {
+        console.warn('Failed to persist to localStorage', err);
+      }
+    };
+    if (immediate) {
+      write();
+    } else {
+      localPersistTimerRef.current = setTimeout(write, 1500);
     }
   }, []);
 
@@ -439,13 +454,19 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const fetchState = useCallback(async () => {
     if (stateFetchInFlightRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     stateFetchInFlightRef.current = true;
     try {
       const headers: Record<string, string> = {};
       if (lastStateEtagRef.current) {
         headers['If-None-Match'] = lastStateEtagRef.current;
       }
-      const res = await adminApiFetch('/api/state', { headers });
+      const hasRoster = stateRef.current.players.length > 0 || stateRef.current.teams.length > 0;
+      const knownRoster = hasRoster ? lastRosterTagRef.current : null;
+      const url = knownRoster
+        ? `/api/state?knownRoster=${encodeURIComponent(knownRoster)}`
+        : '/api/state';
+      const res = await adminApiFetch(url, { headers });
       if (res.status === 304) {
         pollErrorStreakRef.current = 0;
         setError(null);
@@ -456,9 +477,22 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
         lastStateChangeAtRef.current = Date.now();
         const nextEtag = res.headers.get('etag');
         if (nextEtag) lastStateEtagRef.current = nextEtag;
-        const data: FullAuctionState = await res.json();
+        const nextRoster = res.headers.get('x-roster-version');
+        if (nextRoster) lastRosterTagRef.current = nextRoster;
+        const data: any = await res.json();
+        if (data && data.delta === true && data.bidding) {
+          updateStateAndPersist(
+            {
+              ...stateRef.current,
+              bidding: data.bidding,
+            },
+            false
+          );
+          setError(null);
+          return;
+        }
         if (data && Array.isArray(data.teams) && Array.isArray(data.players)) {
-          updateStateAndPersist(data);
+          updateStateAndPersist(data as FullAuctionState, true);
           setError(null);
           return;
         }
@@ -520,12 +554,19 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const nextPollDelayMs = () => {
       const streak = pollErrorStreakRef.current;
       if (streak > 0) {
-        return Math.min(15000, 3500 * Math.pow(2, streak - 1)) + Math.floor(Math.random() * 600);
+        return Math.min(20000, 4000 * Math.pow(2, streak - 1)) + Math.floor(Math.random() * 800);
       }
+      const isAdmin = roleRef.current === 'admin';
       const idleMs = Date.now() - lastStateChangeAtRef.current;
-      const isIdle = !stateRef.current.bidding?.isActive && idleMs > 45000;
-      const base = isIdle ? 5000 : 2500;
-      return base + Math.floor(Math.random() * 600);
+      const isIdle = !stateRef.current.bidding?.isActive && idleMs > 20000;
+      if (isAdmin) {
+        const base = isIdle ? 5000 : 2500;
+        return base + Math.floor(Math.random() * 400);
+      }
+      // Viewers use gentler intervals + larger jitter to minimize Render load
+      const base = isIdle ? 7000 : 3500;
+      const jitter = isIdle ? 1500 : 1000;
+      return base + Math.floor(Math.random() * jitter);
     };
 
     const scheduleNext = () => {
@@ -546,6 +587,7 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const startPolling = () => {
       if (cancelled || isPollingActive || document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       isPollingActive = true;
       void fetchState().finally(() => {
         scheduleNext();
@@ -565,6 +607,8 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
     window.addEventListener('pageshow', handleVisibility);
     window.addEventListener('pagehide', stopPolling);
     window.addEventListener('focus', handleVisibility);
+    window.addEventListener('online', handleVisibility);
+    window.addEventListener('offline', stopPolling);
 
     return () => {
       cancelled = true;
@@ -573,6 +617,8 @@ export const AuctionProvider: React.FC<{ children: React.ReactNode }> = ({ child
       window.removeEventListener('pageshow', handleVisibility);
       window.removeEventListener('pagehide', stopPolling);
       window.removeEventListener('focus', handleVisibility);
+      window.removeEventListener('online', handleVisibility);
+      window.removeEventListener('offline', stopPolling);
     };
   }, [fetchState]);
 

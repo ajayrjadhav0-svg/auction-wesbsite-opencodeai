@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import {
   FullAuctionState,
   Player,
@@ -28,6 +29,8 @@ const ROOT_KPL_FILE = path.join(process.cwd(), 'myauctionkpl.json');
 class AuctionDatabase {
   private state: FullAuctionState;
   private stateVersion: number = 1;
+  private rosterVersion: number = 1;
+  private readonly bootId: string = crypto.randomBytes(3).toString('hex');
   private writeTimer: ReturnType<typeof setTimeout> | null = null;
   private isWritingToDisk: boolean = false;
   private hasPendingWrite: boolean = false;
@@ -47,6 +50,18 @@ class AuctionDatabase {
 
   public getStateVersion(): number {
     return this.stateVersion;
+  }
+
+  public getRosterVersion(): number {
+    return this.rosterVersion;
+  }
+
+  public getRosterTag(): string {
+    return `${this.bootId}-${this.rosterVersion}`;
+  }
+
+  public getStateEtag(): string {
+    return `"${this.bootId}-v${this.stateVersion}"`;
   }
 
   private ensureDataDir() {
@@ -223,14 +238,17 @@ class AuctionDatabase {
     return this.createPreAuctionState();
   }
 
-  private saveToDisk() {
+  private saveToDisk(options?: { biddingOnly?: boolean }) {
     this.stateVersion += 1;
+    if (!options?.biddingOnly) {
+      this.rosterVersion += 1;
+    }
     this.hasPendingWrite = true;
     if (this.writeTimer) return;
     this.writeTimer = setTimeout(() => {
       this.writeTimer = null;
       void this.flushToDiskAsync();
-    }, 120);
+    }, 350);
   }
 
   private async flushToDiskAsync(): Promise<void> {
@@ -796,7 +814,7 @@ class AuctionDatabase {
       });
     }
 
-    this.saveToDisk();
+    this.saveToDisk({ biddingOnly: true });
     return this.state;
   }
 
@@ -808,7 +826,7 @@ class AuctionDatabase {
       // Loading a player onto the hammer (re)opens bidding for them.
       this.state.bidding.isActive = true;
       this.state.bidding.bidHistory = [];
-      this.saveToDisk();
+      this.saveToDisk({ biddingOnly: true });
     }
     return this.state;
   }

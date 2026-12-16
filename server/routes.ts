@@ -45,6 +45,16 @@ function requireAdminSession(req: Request, res: Response): string | null {
  * ------------------------------------------------------------------ */
 
 const DATA_IMAGE_PREFIX = 'data:image/';
+const imageStringHashCache = new Map<string, { source: string; tag: string }>();
+
+function getImageVersionTag(cacheKey: string, dataUri: string): string {
+  const cached = imageStringHashCache.get(cacheKey);
+  if (cached && cached.source === dataUri) return cached.tag;
+  const tag = crypto.createHash('sha1').update(dataUri).digest('hex').slice(0, 8);
+  if (imageStringHashCache.size > 600) imageStringHashCache.clear();
+  imageStringHashCache.set(cacheKey, { source: dataUri, tag });
+  return tag;
+}
 
 function slimImages(value: any): any {
   if (Array.isArray(value)) {
@@ -55,11 +65,14 @@ function slimImages(value: any): any {
     for (const [key, val] of Object.entries(value)) {
       if (typeof val === 'string' && val.startsWith(DATA_IMAGE_PREFIX)) {
         if ((key === 'photo' || key === 'photoUrl') && typeof value.id === 'number') {
-          out[key] = `/api/players/${value.id}/photo`;
+          const v = getImageVersionTag(`player:${value.id}:${key}`, val);
+          out[key] = `/api/players/${value.id}/photo?v=${v}`;
         } else if (key === 'logo' && typeof value.id === 'string') {
-          out[key] = `/api/teams/${encodeURIComponent(value.id)}/logo`;
+          const v = getImageVersionTag(`team:${value.id}:logo`, val);
+          out[key] = `/api/teams/${encodeURIComponent(value.id)}/logo?v=${v}`;
         } else if (key === 'tournamentLogo') {
-          out[key] = '/api/tournament/logo';
+          const v = getImageVersionTag('tournament:logo', val);
+          out[key] = `/api/tournament/logo?v=${v}`;
         } else {
           out[key] = val; // unknown carrier — keep as-is rather than break it
         }
@@ -92,7 +105,7 @@ function unslimImages(value: any): void {
   if (value && typeof value === 'object') {
     for (const [key, val] of Object.entries(value)) {
       if (typeof val === 'string') {
-        if (val === '/api/tournament/logo') {
+        if (/^\/api\/tournament\/logo(?:\?.*)?$/.test(val)) {
           const logo = db.getState()?.settings?.tournamentLogo;
           if (typeof logo === 'string') {
             value[key] = logo;
@@ -102,7 +115,7 @@ function unslimImages(value: any): void {
             delete value[key];
           }
         } else {
-          const match = val.match(/^\/api\/players\/(\d+)\/photo$/);
+          const match = val.match(/^\/api\/players\/(\d+)\/photo(?:\?.*)?$/);
           if (match) {
             const player = db.getState().players.find((p: any) => String(p.id) === match[1]);
             const stored = player
@@ -112,7 +125,7 @@ function unslimImages(value: any): void {
               : undefined;
             if (stored) value[key] = stored;
           } else {
-            const teamMatch = val.match(/^\/api\/teams\/([^/]+)\/logo$/);
+            const teamMatch = val.match(/^\/api\/teams\/([^/?]+)\/logo(?:\?.*)?$/);
             if (teamMatch) {
               const targetId = decodeURIComponent(teamMatch[1]);
               const team = db.getState().teams.find((t: any) => t.id === targetId);
@@ -206,7 +219,13 @@ function sendDataUriImage(req: Request, res: Response, cacheKey: string, dataUri
     return;
   }
   res.set('ETag', entry.etag);
-  res.set('Cache-Control', 'public, max-age=0, must-revalidate');
+  // Content-hashed ?v= URLs can be cached immutably for 24h (eliminates repeat 304 polls per avatar);
+  // unversioned URLs revalidate immediately.
+  if (req.query && typeof req.query.v === 'string' && req.query.v.length > 0) {
+    res.set('Cache-Control', 'public, max-age=86400, immutable');
+  } else {
+    res.set('Cache-Control', 'public, max-age=0, must-revalidate');
+  }
   const ifNoneMatch = String(req.headers['if-none-match'] || '');
   if (ifNoneMatch && ifNoneMatch.includes(entry.etag)) {
     res.status(304).end();
@@ -251,36 +270,55 @@ apiRouter.get('/teams/:id/logo', (req: Request, res: Response) => {
 
 interface CachedStatePayload {
   version: number;
+  rosterVersion: number;
   etag: string;
   jsonBuffer: Buffer;
   gzipBuffer: Buffer;
+  deltaBuffer: Buffer;
 }
 
 let cachedStatePayload: CachedStatePayload | null = null;
 
 function getSerializedStatePayload(): CachedStatePayload {
   const version = db.getStateVersion();
+  const rosterVersion = db.getRosterVersion();
+  const rosterTag = db.getRosterTag();
   if (cachedStatePayload && cachedStatePayload.version === version) {
     return cachedStatePayload;
   }
-  const slimmed = slimImages(db.getState());
+  const fullState = db.getState();
+  const slimmed = slimImages(fullState);
   const jsonBuffer = Buffer.from(JSON.stringify(slimmed), 'utf-8');
   const gzipBuffer = zlib.gzipSync(jsonBuffer, { level: 6 });
+  const deltaBuffer = Buffer.from(
+    JSON.stringify({
+      delta: true,
+      stateVersion: version,
+      rosterVersion: rosterTag,
+      bidding: fullState.bidding,
+    }),
+    'utf-8'
+  );
   cachedStatePayload = {
     version,
-    etag: `"v${version}"`,
+    rosterVersion,
+    etag: db.getStateEtag(),
     jsonBuffer,
     gzipBuffer,
+    deltaBuffer,
   };
   return cachedStatePayload;
 }
 
-// GET full synchronized auction state (returns 304 Not Modified when unchanged;
-// caches slimmed JSON + pre-gzipped buffer once per stateVersion for high concurrency)
+// GET synchronized auction state (returns 304 Not Modified when unchanged;
+// returns ~250-byte delta JSON when only bidding changed since client's knownRoster;
+// otherwise serves pre-slimmed + pre-gzipped full state cached once per stateVersion)
 apiRouter.get('/state', (req: Request, res: Response) => {
   try {
-    const etag = `"v${db.getStateVersion()}"`;
+    const etag = db.getStateEtag();
+    const rosterTag = db.getRosterTag();
     res.set('ETag', etag);
+    res.set('X-Roster-Version', rosterTag);
     res.set('Cache-Control', 'no-cache');
     res.set('Vary', 'Accept-Encoding');
 
@@ -290,6 +328,13 @@ apiRouter.get('/state', (req: Request, res: Response) => {
     }
 
     const payload = getSerializedStatePayload();
+    const knownRoster = typeof req.query?.knownRoster === 'string' ? req.query.knownRoster : '';
+    if (knownRoster && knownRoster === rosterTag) {
+      res.set('Content-Type', 'application/json; charset=utf-8');
+      res.set('Content-Length', String(payload.deltaBuffer.length));
+      return res.status(200).end(payload.deltaBuffer);
+    }
+
     const acceptEncoding = String(req.headers['accept-encoding'] || '').toLowerCase();
     res.set('Content-Type', 'application/json; charset=utf-8');
     if (acceptEncoding.includes('gzip')) {
