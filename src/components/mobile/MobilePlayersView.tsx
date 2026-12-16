@@ -1,7 +1,8 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { Search, Users } from 'lucide-react';
+import { Search, Users, Share2, Download } from 'lucide-react';
 import { useAuction } from '../../context/AuctionContext';
 import { formatPoints, getStatusBadgeStyle } from '../../utils/formatters';
+import { downloadOrSharePlayersCsv } from '../../utils/csvPlayers';
 import { PlayerAvatar } from '../PlayerAvatar';
 
 const MOBILE_PAGE_SIZE = 40;
@@ -10,13 +11,36 @@ const MOBILE_PAGE_SIZE = 40;
  * Mobile player pool. Card list with incremental loading so 300+ players stay smooth.
  */
 export const MobilePlayersView: React.FC = () => {
-  const { state } = useAuction();
+  const { state, showNotification } = useAuction();
   const players = state?.players || [];
   const teams = state?.teams || [];
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [visibleCount, setVisibleCount] = useState(MOBILE_PAGE_SIZE);
+  const [busyCsvMode, setBusyCsvMode] = useState<'download' | 'share' | null>(null);
+
+  const handlePlayersCsvWithPhotos = async (mode: 'download' | 'share') => {
+    if (!state || players.length === 0) return;
+    setBusyCsvMode(mode);
+    try {
+      const res = await downloadOrSharePlayersCsv(state, mode, { includePhotos: true });
+      if (res.outcome === 'shared') {
+        showNotification('success', `Shared ${res.fileName} (with photos)`);
+      } else if (res.outcome === 'downloaded') {
+        showNotification(
+          'success',
+          mode === 'share'
+            ? `Saved ${res.fileName} — attach it in WhatsApp or Email`
+            : `Downloaded ${res.fileName}`
+        );
+      }
+    } catch (err: any) {
+      showNotification('error', err?.message || 'Failed to export CSV');
+    } finally {
+      setBusyCsvMode(null);
+    }
+  };
 
   useEffect(() => {
     setVisibleCount(MOBILE_PAGE_SIZE);
@@ -75,9 +99,33 @@ export const MobilePlayersView: React.FC = () => {
         ))}
       </div>
 
-      <p className="text-[11px] font-semibold text-slate-500 px-1">
-        Showing {visiblePlayers.length} of {filtered.length} matching players ({players.length} total)
-      </p>
+      <div className="flex items-center justify-between gap-2 px-1">
+        <p className="text-[11px] font-semibold text-slate-500">
+          Showing {visiblePlayers.length} of {filtered.length} ({players.length} total)
+        </p>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            id="mobile-btn-download-csv-photos"
+            disabled={busyCsvMode !== null || players.length === 0}
+            onClick={() => void handlePlayersCsvWithPhotos('download')}
+            className="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-slate-700 text-[11px] font-bold flex items-center gap-1 active:bg-slate-100 disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>CSV</span>
+          </button>
+          <button
+            type="button"
+            id="mobile-btn-share-csv-photos"
+            disabled={busyCsvMode !== null || players.length === 0}
+            onClick={() => void handlePlayersCsvWithPhotos('share')}
+            className="px-2.5 py-1.5 rounded-xl bg-emerald-600 text-white text-[11px] font-bold flex items-center gap-1 active:bg-emerald-700 disabled:opacity-50"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            <span>Share CSV (Photos)</span>
+          </button>
+        </div>
+      </div>
 
       {/* Card list */}
       {filtered.length === 0 ? (

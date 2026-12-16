@@ -25,6 +25,7 @@ import { PlayerRole } from '../types';
 import { getRoleBadgeStyle } from '../utils/formatters';
 import { compressImageFile } from '../utils/imageUtils';
 import { normalizePhotoValue } from '../utils/photoUtils';
+import { downloadOrSharePlayersCsv } from '../utils/csvPlayers';
 
 interface PlayerRegistrationViewProps {
   onNavigateToAuction?: () => void;
@@ -223,6 +224,26 @@ export const PlayerRegistrationView: React.FC<PlayerRegistrationViewProps> = ({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+  };
+
+  const handleSharePlayersWithPhotosCSV = async () => {
+    if (!state || (state.players?.length || 0) === 0) {
+      showNotification('warning', 'No registered players to share yet.');
+      return;
+    }
+    try {
+      const res = await downloadOrSharePlayersCsv(state, 'share', { includePhotos: true });
+      if (res.outcome === 'shared') {
+        showNotification('success', `Shared ${res.fileName} (with photos)!`);
+      } else if (res.outcome === 'downloaded') {
+        showNotification(
+          'success',
+          `Saved ${res.fileName} — attach it directly in WhatsApp, Email, or Drive!`
+        );
+      }
+    } catch (err: any) {
+      showNotification('error', 'Failed to share CSV: ' + (err?.message || 'Unknown error'));
+    }
   };
 
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -891,7 +912,7 @@ export const PlayerRegistrationView: React.FC<PlayerRegistrationViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             onClick={handleExportPlayersCSV}
             id="btn-export-registered-players-csv"
@@ -899,6 +920,16 @@ export const PlayerRegistrationView: React.FC<PlayerRegistrationViewProps> = ({
           >
             <Download className="w-4 h-4" />
             <span>Export CSV (SR No, Name, Role, Village)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleSharePlayersWithPhotosCSV()}
+            id="btn-share-registered-players-csv-photos"
+            className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-['Outfit'] font-bold text-xs flex items-center gap-2 shadow-sm transition-all"
+          >
+            <Share2 className="w-4 h-4" />
+            <span>Share CSV (with Photos)</span>
           </button>
         </div>
       </div>

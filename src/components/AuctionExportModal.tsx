@@ -18,11 +18,13 @@ import {
   Smartphone,
   Database,
   Archive,
+  Camera,
 } from 'lucide-react';
 import { useAuction } from '../context/AuctionContext';
 import { formatPoints, formatINR } from '../utils/formatters';
 import { generateClientStandaloneHTML } from '../utils/generateHTMLReport';
 import type { PdfReportType } from '../utils/pdfExport';
+import { downloadCsvContent, downloadOrSharePlayersCsv } from '../utils/csvPlayers';
 
 interface AuctionExportModalProps {
   isOpen: boolean;
@@ -40,6 +42,7 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [busyPdfKey, setBusyPdfKey] = useState<string | null>(null);
+  const [busyCsvMode, setBusyCsvMode] = useState<'download' | 'share' | null>(null);
   const [selectedPdfTeamId, setSelectedPdfTeamId] = useState<string>('ALL');
   const targetFileName = 'myauctionkpl';
 
@@ -79,6 +82,9 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
 
   const { settings, teams, players, transactions, summary } = state;
   const soldPlayers = players.filter((p) => p.status === 'SOLD');
+  const playersWithPhotosCount = players.filter((p) =>
+    Boolean((p.photoUrl || p.photo || '').trim())
+  ).length;
 
   const cleanFileName = (targetFileName.trim() || 'myauctionkpl').replace(/[^a-zA-Z0-9_-]/g, '');
 
@@ -245,16 +251,32 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
 
   // Client-side CSV generator helper with UTF-8 BOM for Microsoft Excel
   const downloadCSV = (content: string, filename: string) => {
-    const blob = new Blob(['\uFEFF' + content], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', filename);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    downloadCsvContent(content, filename);
     showNotification('success', `Downloaded ${filename}`);
+  };
+
+  const handlePlayersWithPhotosCsv = async (mode: 'download' | 'share') => {
+    setBusyCsvMode(mode);
+    try {
+      const res = await downloadOrSharePlayersCsv(state, mode, {
+        includePhotos: true,
+        fileNamePrefix: cleanFileName,
+      });
+      if (res.outcome === 'shared') {
+        showNotification('success', `Shared ${res.fileName} (with photos)!`);
+      } else if (res.outcome === 'downloaded') {
+        showNotification(
+          'success',
+          mode === 'share'
+            ? `Saved ${res.fileName} — attach it directly in WhatsApp, Email, or Drive!`
+            : `Downloaded ${res.fileName}!`
+        );
+      }
+    } catch (err: any) {
+      showNotification('error', 'Failed to export player CSV: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setBusyCsvMode(null);
+    }
   };
 
   const handleExportPlayersCSV = () => {
@@ -587,11 +609,56 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
               </div>
 
               {/* Excel / CSV Downloads Section */}
-              <div>
-                <h3 className="font-['Outfit'] font-bold text-xs text-slate-500 uppercase tracking-wider mb-3 flex items-center gap-2">
+              <div className="space-y-3">
+                <h3 className="font-['Outfit'] font-bold text-xs text-slate-500 uppercase tracking-wider flex items-center gap-2">
                   <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-                  <span>EXCEL & CSV SPREADSHEET FILES (SIMPLE FORMAT)</span>
+                  <span>EXCEL & CSV SPREADSHEET FILES (DOWNLOAD &amp; SHARE)</span>
                 </h3>
+
+                {/* Featured Card: Player Data with Photos CSV (Download + Share) */}
+                <div className="p-4 rounded-2xl bg-gradient-to-r from-emerald-50 to-teal-50/70 border border-emerald-200 hover:border-emerald-400 hover:shadow-sm transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                      <Camera className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="font-['Outfit'] font-bold text-slate-900 text-sm">
+                          Player Data with Photos (CSV)
+                        </h4>
+                        <span className="text-[10px] font-black bg-emerald-600 text-white px-1.5 py-0.5 rounded uppercase">
+                          CSV + Photos
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-0.5">
+                        All {players.length} players ({playersWithPhotosCount} with photos) including SR No, ID, Code, Name, Role, Village, Base Price, Status, Team, Sold Price &amp; Photo — ready to share or re-import.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      id="btn-download-players-photos-csv"
+                      disabled={busyCsvMode !== null}
+                      onClick={() => void handlePlayersWithPhotosCsv('download')}
+                      className="py-2 px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all"
+                    >
+                      <Download className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Download CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      id="btn-share-players-photos-csv"
+                      disabled={busyCsvMode !== null}
+                      onClick={() => void handlePlayersWithPhotosCsv('share')}
+                      className="py-2 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5 shadow-xs transition-all"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      <span>Share CSV</span>
+                    </button>
+                  </div>
+                </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {/* Card 0: Registration Roster (SR No, Name, Role, Village) */}

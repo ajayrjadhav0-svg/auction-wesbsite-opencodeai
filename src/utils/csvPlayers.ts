@@ -1,4 +1,4 @@
-import { ImportPlayerRow, PlayerRole } from '../types';
+import { FullAuctionState, ImportPlayerRow, Player, PlayerRole, Team } from '../types';
 import { normalizePhotoValue } from './photoUtils';
 
 /**
@@ -302,4 +302,166 @@ export function buildSampleCsv(): string {
     '3,RISHABH PANT,Wicket-Keeper,Roorkee,500,',
     '4,RAVINDRA JADEJA,All-Rounder,Jamnagar,500,',
   ].join('\n');
+}
+
+/** Escapes one CSV cell per RFC 4180 so embedded data URIs, commas, and quotes stay intact. */
+export function escapeCsvCell(value: string | number | null | undefined): string {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/** Resolves a player photo to a clean single-line URL or data URI for CSV export. */
+export function formatPlayerPhotoForCsv(player: Player, origin?: string): string {
+  const raw = (player.photoUrl || player.photo || '').trim().replace(/[\r\n]+/g, '');
+  if (!raw) return '';
+  if (raw.startsWith('/') && origin) {
+    return `${origin.replace(/\/+$/, '')}${raw}`;
+  }
+  return raw;
+}
+
+/**
+ * Builds a complete CSV of player data. When `includePhotos` is true, appends
+ * Village, Base Price, and Photo (data URI or URL) in a format that also
+ * round-trips directly back into `parsePlayerCsv`.
+ */
+export function buildPlayersCsv(
+  players: Player[],
+  teams: Team[],
+  options: { includePhotos?: boolean; origin?: string } = {}
+): string {
+  const { includePhotos = true, origin } = options;
+  const teamNameById = new Map(teams.map((t) => [t.id, t.name]));
+  const sorted = [...players].sort((a, b) => (a.srNo || a.id) - (b.srNo || b.id));
+
+  if (includePhotos) {
+    const headers = [
+      'SR No',
+      'ID',
+      'Code',
+      'Name',
+      'Role',
+      'Village',
+      'Base Price',
+      'Status',
+      'Purchased By Team',
+      'Sold Price',
+      'Photo',
+    ];
+    const rows = sorted.map((p, idx) => {
+      const sr = p.srNo || idx + 1;
+      const teamName = p.soldToTeamId ? teamNameById.get(p.soldToTeamId) || '' : '';
+      const photo = formatPlayerPhotoForCsv(p, origin);
+      return [
+        sr,
+        p.id,
+        p.code,
+        p.name,
+        p.role,
+        p.village || '',
+        p.basePrice ?? '',
+        p.status,
+        teamName,
+        p.soldPrice || 0,
+        photo,
+      ]
+        .map(escapeCsvCell)
+        .join(',');
+    });
+    return [headers.map(escapeCsvCell).join(','), ...rows].join('\n');
+  }
+
+  const headers = [
+    'Player ID',
+    'Code',
+    'Player Name',
+    'Role',
+    'Status',
+    'Purchased By Team',
+    'Sold Price (Points)',
+  ];
+  const rows = sorted.map((p) => {
+    const teamName = p.soldToTeamId
+      ? teamNameById.get(p.soldToTeamId) || 'AVAILABLE/UNSOLD'
+      : 'AVAILABLE/UNSOLD';
+    return [p.id, p.code, p.name, p.role, p.status, teamName, p.soldPrice]
+      .map(escapeCsvCell)
+      .join(',');
+  });
+  return [headers.map(escapeCsvCell).join(','), ...rows].join('\n');
+}
+
+/** Triggers a UTF-8 BOM CSV file download so Microsoft Excel opens special characters cleanly. */
+export function downloadCsvContent(csvContent: string, fileName: string): void {
+  const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.setAttribute('href', url);
+  link.setAttribute('download', fileName);
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+}
+
+function safeCsvSlug(str: string): string {
+  return (
+    (str || 'cricket_auction')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'cricket_auction'
+  );
+}
+
+/**
+ * Downloads or shares (via Web Share API file sharing, falling back to file
+ * download when share sheets reject CSV files) a player roster CSV.
+ */
+export async function downloadOrSharePlayersCsv(
+  state: FullAuctionState,
+  mode: 'download' | 'share',
+  options: { includePhotos?: boolean; fileNamePrefix?: string } = {}
+): Promise<{ outcome: 'shared' | 'downloaded' | 'cancelled'; fileName: string }> {
+  const includePhotos = options.includePhotos ?? true;
+  const tournamentName = state.settings?.tournamentName || 'Cricket Auction';
+  const prefix = options.fileNamePrefix
+    ? safeCsvSlug(options.fileNamePrefix)
+    : safeCsvSlug(tournamentName);
+  const fileName = includePhotos
+    ? `${prefix}_players_with_photos.csv`
+    : `${prefix}_players.csv`;
+
+  const origin = typeof window !== 'undefined' ? window.location.origin : undefined;
+  const csvContent = buildPlayersCsv(state.players || [], state.teams || [], {
+    includePhotos,
+    origin,
+  });
+
+  if (mode === 'share') {
+    try {
+      const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+      const csvFile = new File([blob], fileName, { type: 'text/csv' });
+      const nav: any = typeof navigator !== 'undefined' ? navigator : null;
+      const title = `${tournamentName} - Player Data${includePhotos ? ' with Photos' : ''}`;
+      if (nav && typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [csvFile] }))) {
+        await nav.share({
+          title,
+          text: `${title} (${fileName})`,
+          files: [csvFile],
+        });
+        return { outcome: 'shared', fileName };
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
+        return { outcome: 'cancelled', fileName };
+      }
+      // Fall through to standard CSV download when file share is unsupported
+    }
+  }
+
+  downloadCsvContent(csvContent, fileName);
+  return { outcome: 'downloaded', fileName };
 }

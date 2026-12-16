@@ -905,6 +905,55 @@ apiRouter.get('/export/csv', (req: Request, res: Response) => {
   const { type } = req.query;
   const state = db.getState();
 
+  const escapeCsv = (value: string | number | null | undefined): string => {
+    const str = String(value ?? '');
+    return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+  };
+
+  if (type === 'players_with_photos' || type === 'players_photos') {
+    const teamNameById = new Map(state.teams.map(t => [t.id, t.name]));
+    const host = req.get('host');
+    const origin = host ? `${req.protocol}://${host}` : '';
+    const headers = [
+      'SR No',
+      'ID',
+      'Code',
+      'Name',
+      'Role',
+      'Village',
+      'Base Price',
+      'Status',
+      'Purchased By Team',
+      'Sold Price',
+      'Photo',
+    ];
+    const sorted = [...state.players].sort((a, b) => (a.srNo || a.id) - (b.srNo || b.id));
+    const rows = sorted.map((p, idx) => {
+      const sr = p.srNo || idx + 1;
+      const teamName = p.soldToTeamId ? teamNameById.get(p.soldToTeamId) || '' : '';
+      const rawPhoto = (p.photoUrl || p.photo || '').trim().replace(/[\r\n]+/g, '');
+      const photo = rawPhoto.startsWith('/') && origin ? `${origin}${rawPhoto}` : rawPhoto;
+      return [
+        sr,
+        p.id,
+        p.code,
+        p.name,
+        p.role,
+        p.village || '',
+        p.basePrice ?? '',
+        p.status,
+        teamName,
+        p.soldPrice || 0,
+        photo,
+      ]
+        .map(escapeCsv)
+        .join(',');
+    });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="players_with_photos.csv"');
+    return res.send('\uFEFF' + [headers.map(escapeCsv).join(','), ...rows].join('\n'));
+  }
+
   if (type === 'players_registration' || type === 'players_simple' || type === 'players_basic') {
     const headers = 'SR no,name,role,village\n';
     const rows = state.players
