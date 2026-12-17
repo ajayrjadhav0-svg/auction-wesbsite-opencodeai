@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { PRESET_PLAYER_AVATARS } from '../data/presetAvatars';
 import { compressImageFile, compressImageDataUri } from '../utils/imageUtils';
-import { normalizePhotoValue } from '../utils/photoUtils';
+import { extractGoogleDriveFileId, normalizePhotoValue } from '../utils/photoUtils';
 
 interface ImageCropModalProps {
   isOpen: boolean;
@@ -49,11 +49,16 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   const [isLoadingExternal, setIsLoadingExternal] = useState(false);
   const [corsMode, setCorsMode] = useState<'anonymous' | 'none'>('anonymous');
   const [errorMsg, setErrorMsg] = useState('');
+  const [previewNotice, setPreviewNotice] = useState('');
 
   const containerRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragOriginRef = useRef<{ pointerId: number; startX: number; startY: number } | null>(null);
+  const fallbackUrlsRef = useRef<string[]>([]);
+  const fallbackIndexRef = useRef<number>(0);
+  const initialExternalUrlRef = useRef<string>('');
+  const serverRejectReasonRef = useRef<'private' | 'auth' | 'failed' | ''>('');
 
   const resetTransforms = useCallback(() => {
     setZoom(1);
@@ -95,6 +100,11 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     setNaturalSize(null);
     setCorsMode('anonymous');
     setErrorMsg('');
+    setPreviewNotice('');
+    fallbackUrlsRef.current = [];
+    fallbackIndexRef.current = 0;
+    initialExternalUrlRef.current = initialSrc;
+    serverRejectReasonRef.current = '';
 
     if (!/^https?:\/\//i.test(initialSrc)) {
       setActiveImageSrc(initialSrc);
@@ -132,29 +142,37 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
             setActiveImageSrc(compressed);
           }
         } else {
-          // Fall back to direct URL; start with anonymous CORS, and onError will retry without CORS if blocked
-          setActiveImageSrc(initialSrc);
           if (res.status === 401 || res.status === 403) {
-            setErrorMsg(
-              'Admin session expired — sign in again to crop external Google Drive links, or upload a photo file below.'
-            );
+            serverRejectReasonRef.current = 'auth';
           } else if (data?.reason === 'private') {
-            setErrorMsg(
-              'This Google Drive photo is private. Set sharing to "Anyone with the link" or upload a new photo below.'
-            );
+            serverRejectReasonRef.current = 'private';
           } else {
-            setErrorMsg(
-              data?.message ||
-                'Could not fetch this Google Drive link on the server. Make sure sharing is "Anyone with the link" or upload the photo file.'
-            );
+            serverRejectReasonRef.current = 'failed';
           }
+
+          // Try CORS-friendly browser URLs first (lh3.googleusercontent.com often allows CORS);
+          // handleImageError falls back to corsMode='none' if CORS is blocked.
+          const driveId = extractGoogleDriveFileId(rawSrc || initialSrc);
+          const candidates = driveId
+            ? Array.from(
+                new Set([
+                  `https://lh3.googleusercontent.com/d/${driveId}=w1000`,
+                  initialSrc,
+                ])
+              )
+            : [initialSrc];
+          fallbackUrlsRef.current = candidates;
+          fallbackIndexRef.current = 0;
+          setCorsMode('anonymous');
+          setActiveImageSrc(candidates[0]);
         }
       } catch {
         if (!cancelled) {
+          serverRejectReasonRef.current = 'failed';
+          fallbackUrlsRef.current = [initialSrc];
+          fallbackIndexRef.current = 0;
+          setCorsMode('anonymous');
           setActiveImageSrc(initialSrc);
-          setErrorMsg(
-            'Could not reach server to fetch external photo. If cropping fails to save, upload the photo file directly.'
-          );
         }
       } finally {
         if (!cancelled) {
@@ -174,6 +192,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     if (!file) return;
     setIsUploading(true);
     setErrorMsg('');
+    setPreviewNotice('');
     try {
       const dataUrl = await compressImageFile(file, 800, 800, 0.92);
       setNaturalSize(null);
@@ -244,20 +263,44 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     const w = img.naturalWidth || img.width || viewfinderSize;
     const h = img.naturalHeight || img.height || viewfinderSize;
     setNaturalSize({ width: w, height: h });
-    if (!/^https?:\/\//i.test(activeImageSrc)) {
+
+    const external = /^https?:\/\//i.test(activeImageSrc);
+    if (!external || corsMode === 'anonymous') {
       setErrorMsg('');
+      setPreviewNotice('');
+    } else {
+      // Photo is visibly loaded in the browser without CORS (e.g. via your Google session).
+      // Never show a contradictory "cannot load / photo is private" error while the image is on screen.
+      setErrorMsg('');
+      setPreviewNotice(
+        serverRejectReasonRef.current === 'private'
+          ? 'Preview loaded from your browser session, but Google Drive blocked server download (restricted sharing). If Apply Crop is blocked by browser security, click Upload New Photo or set Drive sharing to "Anyone with the link".'
+          : 'Preview loaded directly in browser. If Apply Crop is blocked by browser security, click Upload New Photo below.'
+      );
     }
   };
 
   const handleImageError = () => {
     if (/^https?:\/\//i.test(activeImageSrc) && corsMode === 'anonymous') {
-      // Retry without crossOrigin so non-CORS hosts like Google Drive still display in the preview
+      const nextIdx = fallbackIndexRef.current + 1;
+      if (nextIdx < fallbackUrlsRef.current.length) {
+        fallbackIndexRef.current = nextIdx;
+        setActiveImageSrc(fallbackUrlsRef.current[nextIdx]);
+        return;
+      }
+      // All CORS candidates failed; retry initial URL without crossOrigin so preview still displays
       setCorsMode('none');
+      if (initialExternalUrlRef.current && activeImageSrc !== initialExternalUrlRef.current) {
+        setActiveImageSrc(initialExternalUrlRef.current);
+      }
       return;
     }
     setNaturalSize(null);
+    setPreviewNotice('');
     setErrorMsg(
-      'Unable to display this image. If it is a Google Drive link, ensure sharing is set to "Anyone with the link" or upload a photo.'
+      serverRejectReasonRef.current === 'private'
+        ? 'This Google Drive photo is private. Set sharing to "Anyone with the link" or upload a new photo below.'
+        : 'Unable to display this image. If it is a Google Drive link, ensure sharing is set to "Anyone with the link" or upload a photo.'
     );
   };
 
@@ -333,9 +376,10 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     } catch (err) {
       console.error('Failed to crop image', err);
       const isSecurity = err instanceof DOMException && err.name === 'SecurityError';
+      setPreviewNotice('');
       setErrorMsg(
         isSecurity
-          ? 'Browser security blocked cropping this external image URL. Upload the photo file or use "Fetch & Embed Photos" in CSV Import first.'
+          ? 'Browser security blocked cropping this external image because Google Drive sharing is restricted or lacks CORS. Set Drive sharing to "Anyone with the link" or click Upload New Photo below.'
           : 'Could not crop this image. Please try uploading the photo directly.'
       );
     } finally {
@@ -454,6 +498,13 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
             </div>
           )}
 
+          {!errorMsg && previewNotice && (
+            <div className="w-full max-w-sm mt-3 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/40 text-amber-200 text-[11px] font-semibold flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>{previewNotice}</span>
+            </div>
+          )}
+
           {/* Quick upload or change photo controls */}
           <div className="w-full max-w-sm mt-3 pt-2 border-t border-slate-800 flex items-center justify-between gap-2 text-xs">
             <input
@@ -483,6 +534,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
                     setNaturalSize(null);
                     setActiveImageSrc(av.dataUri);
                     setErrorMsg('');
+                    setPreviewNotice('');
                     resetTransforms();
                   }}
                   className="w-6 h-6 rounded-md overflow-hidden border border-slate-700 hover:border-indigo-400 shrink-0 hover:scale-110 transition-transform"

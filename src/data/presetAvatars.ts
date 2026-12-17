@@ -45,14 +45,14 @@ export const PRESET_PLAYER_AVATARS: PresetAvatar[] = [
     label: 'King Jersey #18',
     role: 'Batsman',
     icon: '👑',
-    dataUri: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="bg5" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="%23881337"/><stop offset="100%" stop-color="%23e11d48"/></linearGradient></defs><rect width="160" height="160" rx="32" fill="url(%23bg5)"/><circle cx="80" cy="58" r="28" fill="%23fecdd3"/><path d="M40 134c0-24 18-38 40-38s40 14 40 38" fill="%23be123c"/><text x="80" y="68" font-size="34" text-anchor="middle">👑</text><rect x="64" y="112" width="32" height="18" rx="6" fill="%23fde047"/><text x="80" y="125" font-size="11" font-family="sans-serif" font-weight="900" fill="%23881337" text-anchor="middle">#18</text></svg>',
+    dataUri: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="bg5" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="%23881337"/><stop offset="100%" stop-color="%23e11d48"/></linearGradient></defs><rect width="160" height="160" rx="32" fill="url(%23bg5)"/><circle cx="80" cy="58" r="28" fill="%23fecdd3"/><path d="M40 134c0-24 18-38 40-38s40 14 40 38" fill="%23be123c"/><text x="80" y="68" font-size="34" text-anchor="middle">👑</text><rect x="64" y="112" width="32" height="18" rx="6" fill="%23fde047"/><text x="80" y="125" font-size="11" font-family="sans-serif" font-weight="900" fill="%23881337" text-anchor="middle">%2318</text></svg>',
   },
   {
     id: 'jersey-7',
     label: 'Legend Jersey #7',
     role: 'Wicket-Keeper',
     icon: '🦁',
-    dataUri: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="bg6" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="%2378350f"/><stop offset="100%" stop-color="%23d97706"/></linearGradient></defs><rect width="160" height="160" rx="32" fill="url(%23bg6)"/><circle cx="80" cy="58" r="28" fill="%23fef3c7"/><path d="M40 134c0-24 18-38 40-38s40 14 40 38" fill="%23b45309"/><text x="80" y="68" font-size="34" text-anchor="middle">🦁</text><rect x="66" y="112" width="28" height="18" rx="6" fill="%23fef08a"/><text x="80" y="125" font-size="11" font-family="sans-serif" font-weight="900" fill="%2378350f" text-anchor="middle">#7</text></svg>',
+    dataUri: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="bg6" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="%2378350f"/><stop offset="100%" stop-color="%23d97706"/></linearGradient></defs><rect width="160" height="160" rx="32" fill="url(%23bg6)"/><circle cx="80" cy="58" r="28" fill="%23fef3c7"/><path d="M40 134c0-24 18-38 40-38s40 14 40 38" fill="%23b45309"/><text x="80" y="68" font-size="34" text-anchor="middle">🦁</text><rect x="66" y="112" width="28" height="18" rx="6" fill="%23fef08a"/><text x="80" y="125" font-size="11" font-family="sans-serif" font-weight="900" fill="%2378350f" text-anchor="middle">%237</text></svg>',
   },
   {
     id: 'spin-wizard',
@@ -66,7 +66,7 @@ export const PRESET_PLAYER_AVATARS: PresetAvatar[] = [
     label: 'Hitman Jersey #45',
     role: 'Batsman',
     icon: '⚡',
-    dataUri: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="bg8" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="%231e3a8a"/><stop offset="100%" stop-color="%232563eb"/></linearGradient></defs><rect width="160" height="160" rx="32" fill="url(%23bg8)"/><circle cx="80" cy="58" r="28" fill="%23bfdbfe"/><path d="M40 134c0-24 18-38 40-38s40 14 40 38" fill="%233b82f6"/><text x="80" y="68" font-size="34" text-anchor="middle">⚡</text><rect x="64" y="112" width="32" height="18" rx="6" fill="%23facc15"/><text x="80" y="125" font-size="11" font-family="sans-serif" font-weight="900" fill="%231e3a8a" text-anchor="middle">#45</text></svg>',
+    dataUri: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><defs><linearGradient id="bg8" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="%231e3a8a"/><stop offset="100%" stop-color="%232563eb"/></linearGradient></defs><rect width="160" height="160" rx="32" fill="url(%23bg8)"/><circle cx="80" cy="58" r="28" fill="%23bfdbfe"/><path d="M40 134c0-24 18-38 40-38s40 14 40 38" fill="%233b82f6"/><text x="80" y="68" font-size="34" text-anchor="middle">⚡</text><rect x="64" y="112" width="32" height="18" rx="6" fill="%23facc15"/><text x="80" y="125" font-size="11" font-family="sans-serif" font-weight="900" fill="%231e3a8a" text-anchor="middle">%2345</text></svg>',
   },
 ];
 

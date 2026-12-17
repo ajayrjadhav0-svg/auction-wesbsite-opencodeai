@@ -827,11 +827,13 @@ apiRouter.post('/import/fetch-photo', async (req: Request, res: Response) => {
   const driveId = getDriveIdFromUrl(rawUrl);
   const candidates = driveId
     ? [
+        `https://lh3.googleusercontent.com/d/${driveId}=w1000`,
         `https://drive.google.com/thumbnail?id=${driveId}&sz=w1000`,
         `https://drive.google.com/thumbnail?id=${driveId}&sz=w600`,
-        `https://lh3.googleusercontent.com/d/${driveId}=w1000`,
+        `https://drive.usercontent.google.com/download?id=${driveId}&export=download&confirm=t`,
         `https://drive.usercontent.google.com/download?id=${driveId}&export=view`,
-        `https://drive.google.com/uc?export=download&id=${driveId}`,
+        `https://drive.google.com/uc?export=download&confirm=t&id=${driveId}`,
+        `https://lh3.googleusercontent.com/d/${driveId}=w600`,
       ]
     : [parsed.toString()];
 
@@ -844,8 +846,10 @@ apiRouter.post('/import/fetch-photo', async (req: Request, res: Response) => {
         signal: controller.signal,
         redirect: 'follow',
         headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; KPL-Auction-Importer/1.0)',
-          Accept: 'image/*,*/*;q=0.8',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          Referer: 'https://drive.google.com/',
         },
       });
       clearTimeout(timer);
@@ -869,7 +873,15 @@ apiRouter.post('/import/fetch-photo', async (req: Request, res: Response) => {
           }
         }
       } else if (driveId && contentType.includes('text/html')) {
-        sawPrivateDriveHtml = true;
+        const finalUrl = String(upstream.url || '').toLowerCase();
+        if (finalUrl.includes('accounts.google.com') || upstream.status === 401 || upstream.status === 403) {
+          sawPrivateDriveHtml = true;
+        } else {
+          const htmlSample = (await upstream.text().catch(() => '')).slice(0, 4000);
+          if (/ServiceLogin|accounts\.google\.com|Request access|You need access/i.test(htmlSample)) {
+            sawPrivateDriveHtml = true;
+          }
+        }
       }
     } catch {
       // Try next candidate URL
