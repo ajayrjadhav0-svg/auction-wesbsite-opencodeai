@@ -214,7 +214,7 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
             state={state}
             showNotification={showNotification}
             buttonId="btn-players-share-catalog"
-            label="Share Players (PDF / PPT / CSV)"
+            label="Share"
             buttonClassName="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-['Outfit'] font-bold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all"
           />
 

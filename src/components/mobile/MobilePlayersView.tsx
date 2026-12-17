@@ -85,8 +85,8 @@ export const MobilePlayersView: React.FC = () => {
             state={state}
             showNotification={showNotification}
             buttonId="mobile-btn-players-share-catalog"
-            label="PDF / PPT / CSV"
-            buttonClassName="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 active:bg-emerald-700"
+            label="Share"
+            buttonClassName="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 active:bg-emerald-700"
           />
         )}
       </div>
