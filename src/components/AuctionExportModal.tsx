@@ -19,6 +19,7 @@ import {
   Database,
   Archive,
   Camera,
+  Presentation,
 } from 'lucide-react';
 import { useAuction } from '../context/AuctionContext';
 import { formatPoints, formatINR } from '../utils/formatters';
@@ -42,6 +43,7 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [isInstalled, setIsInstalled] = useState(false);
   const [busyPdfKey, setBusyPdfKey] = useState<string | null>(null);
+  const [busyPptMode, setBusyPptMode] = useState<'download' | 'share' | null>(null);
   const [busyCsvMode, setBusyCsvMode] = useState<'download' | 'share' | null>(null);
   const [selectedPdfTeamId, setSelectedPdfTeamId] = useState<string>('ALL');
   const targetFileName = 'myauctionkpl';
@@ -182,6 +184,31 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
       showNotification('error', 'Failed to generate PDF: ' + (err?.message || 'Unknown error'));
     } finally {
       setBusyPdfKey(null);
+    }
+  };
+
+  const handlePptAction = async (mode: 'download' | 'share') => {
+    setBusyPptMode(mode);
+    try {
+      showNotification('info', `Preparing PowerPoint deck with ${players.length} players & photos...`);
+      const { downloadOrSharePlayersPpt } = await import('../utils/pptExport');
+      const res = await downloadOrSharePlayersPpt(state, mode, {
+        fileNamePrefix: cleanFileName,
+      });
+      if (res.outcome === 'shared') {
+        showNotification('success', `Shared ${res.fileName}!`);
+      } else if (res.outcome === 'downloaded') {
+        showNotification(
+          'success',
+          mode === 'share'
+            ? `Saved ${res.fileName} — share it directly with Team Owners on WhatsApp or Email!`
+            : `Downloaded ${res.fileName}!`
+        );
+      }
+    } catch (err: any) {
+      showNotification('error', 'Failed to generate PPT: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setBusyPptMode(null);
     }
   };
 
@@ -420,6 +447,148 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
                   <Printer className="w-4 h-4" />
                   <span>PRINT / SAVE AS PDF</span>
                 </button>
+              </div>
+
+              {/* Team Owner Player Identification Pack (PDF, PPT, CSV with Photos) */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-emerald-50/80 via-teal-50/60 to-indigo-50/70 border border-emerald-200 space-y-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Camera className="w-4 h-4 text-emerald-700" />
+                      <h3 className="font-['Outfit'] font-black text-sm text-slate-900 uppercase tracking-wide">
+                        Team Owner Player Identification Pack (With Photos)
+                      </h3>
+                      <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-emerald-600 text-white uppercase">
+                        PDF • PPT • CSV
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 mt-1">
+                      Export all {players.length} players ({playersWithPhotosCount} with photos) alongside their photo, SR No, Code, Role, Village &amp; Base Price to share with Team Owners.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* Pack 1: PDF with Photos */}
+                  <div className="p-3.5 rounded-xl bg-white border border-slate-200 flex flex-col justify-between space-y-3 shadow-2xs">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="font-['Outfit'] font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                          <FileText className="w-4 h-4 text-rose-600" />
+                          <span>Catalog PDF</span>
+                        </span>
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200">
+                          PDF
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Printable visual cards with player photos, roles, villages &amp; prices.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        id="btn-pack-download-pdf"
+                        disabled={busyPdfKey !== null || players.length === 0}
+                        onClick={() => void handlePdfAction('players_with_photos', 'download')}
+                        className="flex-1 py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>{busyPdfKey === 'players_with_photos_download' ? 'Building...' : 'PDF'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-pack-share-pdf"
+                        disabled={busyPdfKey !== null || players.length === 0}
+                        onClick={() => void handlePdfAction('players_with_photos', 'share')}
+                        className="py-2 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>{busyPdfKey === 'players_with_photos_share' ? '...' : 'Share'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Pack 2: PowerPoint PPTX with Photos */}
+                  <div className="p-3.5 rounded-xl bg-white border border-slate-200 flex flex-col justify-between space-y-3 shadow-2xs">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="font-['Outfit'] font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                          <Presentation className="w-4 h-4 text-amber-600" />
+                          <span>Slides Deck</span>
+                        </span>
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">
+                          PPTX
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        PowerPoint slides (6 player cards per slide) with embedded photos for owners.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        id="btn-pack-download-ppt"
+                        disabled={busyPptMode !== null || players.length === 0}
+                        onClick={() => void handlePptAction('download')}
+                        className="flex-1 py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5 text-amber-400" />
+                        <span>{busyPptMode === 'download' ? 'Building...' : 'PPT'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-pack-share-ppt"
+                        disabled={busyPptMode !== null || players.length === 0}
+                        onClick={() => void handlePptAction('share')}
+                        className="py-2 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>{busyPptMode === 'share' ? '...' : 'Share'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Pack 3: CSV with Photos */}
+                  <div className="p-3.5 rounded-xl bg-white border border-slate-200 flex flex-col justify-between space-y-3 shadow-2xs">
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="font-['Outfit'] font-bold text-slate-900 text-sm flex items-center gap-1.5">
+                          <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                          <span>Data Sheet</span>
+                        </span>
+                        <span className="text-[10px] font-black px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          CSV
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Spreadsheet with SR No, Name, Role, Village, Base Price &amp; Photo link.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        id="btn-pack-download-csv"
+                        disabled={busyCsvMode !== null || players.length === 0}
+                        onClick={() => void handlePlayersWithPhotosCsv('download')}
+                        className="flex-1 py-2 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1.5"
+                      >
+                        <Download className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>CSV</span>
+                      </button>
+                      <button
+                        type="button"
+                        id="btn-pack-share-csv"
+                        disabled={busyCsvMode !== null || players.length === 0}
+                        onClick={() => void handlePlayersWithPhotosCsv('share')}
+                        className="py-2 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-['Outfit'] font-bold text-xs flex items-center justify-center gap-1"
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
+                        <span>Share</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* Formatted PDF Reports (Download & Share) */}

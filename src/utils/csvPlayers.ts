@@ -1,5 +1,6 @@
 import { FullAuctionState, ImportPlayerRow, Player, PlayerRole, Team } from '../types';
 import { normalizePhotoValue } from './photoUtils';
+import { safeExportSlug, shareOrDownloadBlob } from './playerPhotoLoader';
 
 /**
  * Parses raw CSV/text roster data (including Google Forms CSV exports) into
@@ -407,15 +408,6 @@ export function downloadCsvContent(csvContent: string, fileName: string): void {
   URL.revokeObjectURL(url);
 }
 
-function safeCsvSlug(str: string): string {
-  return (
-    (str || 'cricket_auction')
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, '_')
-      .replace(/^_+|_+$/g, '') || 'cricket_auction'
-  );
-}
-
 /**
  * Downloads or shares (via Web Share API file sharing, falling back to file
  * download when share sheets reject CSV files) a player roster CSV.
@@ -428,8 +420,8 @@ export async function downloadOrSharePlayersCsv(
   const includePhotos = options.includePhotos ?? true;
   const tournamentName = state.settings?.tournamentName || 'Cricket Auction';
   const prefix = options.fileNamePrefix
-    ? safeCsvSlug(options.fileNamePrefix)
-    : safeCsvSlug(tournamentName);
+    ? safeExportSlug(options.fileNamePrefix)
+    : safeExportSlug(tournamentName);
   const fileName = includePhotos
     ? `${prefix}_players_with_photos.csv`
     : `${prefix}_players.csv`;
@@ -440,28 +432,7 @@ export async function downloadOrSharePlayersCsv(
     origin,
   });
 
-  if (mode === 'share') {
-    try {
-      const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
-      const csvFile = new File([blob], fileName, { type: 'text/csv' });
-      const nav: any = typeof navigator !== 'undefined' ? navigator : null;
-      const title = `${tournamentName} - Player Data${includePhotos ? ' with Photos' : ''}`;
-      if (nav && typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [csvFile] }))) {
-        await nav.share({
-          title,
-          text: `${title} (${fileName})`,
-          files: [csvFile],
-        });
-        return { outcome: 'shared', fileName };
-      }
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        return { outcome: 'cancelled', fileName };
-      }
-      // Fall through to standard CSV download when file share is unsupported
-    }
-  }
-
-  downloadCsvContent(csvContent, fileName);
-  return { outcome: 'downloaded', fileName };
+  const blob = new Blob(['\uFEFF' + csvContent], { type: 'text/csv;charset=utf-8;' });
+  const title = `${tournamentName} - Player Data${includePhotos ? ' with Photos' : ''}`;
+  return shareOrDownloadBlob(blob, fileName, title, mode);
 }

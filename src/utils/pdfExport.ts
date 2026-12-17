@@ -2,18 +2,25 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { FullAuctionState, Team } from '../types';
 import { formatPoints, formatTransactionTime } from './formatters';
+import {
+  resolvePlayerPhotosAsJpegMap,
+  safeExportSlug,
+  shareOrDownloadBlob,
+} from './playerPhotoLoader';
 
 export type PdfReportType =
   | 'team_squads'
   | 'single_team'
   | 'auction_history'
   | 'players_list'
+  | 'players_with_photos'
   | 'full_report';
 
 export interface PdfGenerationOptions {
   type: PdfReportType;
   teamId?: string;
   fileNamePrefix?: string;
+  photoMap?: Map<number, string>;
 }
 
 function getCursorY(doc: jsPDF, fallback: number): number {
@@ -21,14 +28,7 @@ function getCursorY(doc: jsPDF, fallback: number): number {
   return typeof last === 'number' ? last : fallback;
 }
 
-function safeFileSlug(str: string): string {
-  return (
-    (str || 'cricket_auction')
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, '_')
-      .replace(/^_+|_+$/g, '') || 'cricket_auction'
-  );
-}
+const safeFileSlug = safeExportSlug;
 
 function addDocumentHeader(
   doc: jsPDF,
@@ -301,6 +301,136 @@ function renderPlayersListTable(doc: jsPDF, startY: number, state: FullAuctionSt
   return getCursorY(doc, startY) + 8;
 }
 
+function renderPlayersWithPhotosCatalog(
+  doc: jsPDF,
+  startY: number,
+  state: FullAuctionState,
+  photoMap: Map<number, string>
+): number {
+  const teamById = new Map(state.teams.map((t) => [t.id, t]));
+  const sorted = [...(state.players || [])].sort((a, b) => (a.srNo || a.id) - (b.srNo || b.id));
+
+  if (sorted.length === 0) {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(9);
+    doc.setTextColor(100, 116, 139);
+    doc.text('No players registered yet.', 14, startY + 6);
+    return startY + 14;
+  }
+
+  const pageHeight = doc.internal.pageSize.getHeight();
+  const marginX = 12;
+  const gapX = 6;
+  const cardW = (doc.internal.pageSize.getWidth() - marginX * 2 - gapX) / 2; // ~90mm
+  const cardH = 36;
+  const gapY = 4;
+  const bottomLimit = pageHeight - 16;
+
+  let cursorY = startY;
+
+  for (let i = 0; i < sorted.length; i++) {
+    const col = i % 2;
+    if (col === 0 && cursorY + cardH > bottomLimit) {
+      doc.addPage();
+      cursorY = 16;
+    }
+
+    const p = sorted[i];
+    const x = marginX + col * (cardW + gapX);
+    const y = cursorY;
+
+    // Card frame
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(x, y, cardW, cardH, 2.5, 2.5, 'FD');
+
+    // Photo box (28x28mm)
+    const photoX = x + 3.5;
+    const photoY = y + 4;
+    const photoSize = 28;
+    const jpeg = photoMap.get(p.id);
+    if (jpeg) {
+      try {
+        doc.addImage(jpeg, 'JPEG', photoX, photoY, photoSize, photoSize);
+      } catch {
+        // Fallback initials box if addImage fails
+        doc.setFillColor(238, 242, 255);
+        doc.roundedRect(photoX, photoY, photoSize, photoSize, 2, 2, 'F');
+      }
+    } else {
+      doc.setFillColor(238, 242, 255);
+      doc.setDrawColor(199, 210, 254);
+      doc.roundedRect(photoX, photoY, photoSize, photoSize, 2, 2, 'FD');
+      const initial = (p.name || 'P').trim().charAt(0).toUpperCase();
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(15);
+      doc.setTextColor(79, 70, 229);
+      doc.text(initial, photoX + photoSize / 2, photoY + photoSize / 2 + 2, { align: 'center' });
+    }
+
+    // Details column
+    const tx = x + 35;
+    const textMaxW = cardW - 38;
+    const sr = p.srNo || i + 1;
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(79, 70, 229);
+    doc.text(`#${sr}  •  ${p.code}`, tx, y + 7.5);
+
+    // Status label on top-right
+    const statusColor: [number, number, number] =
+      p.status === 'SOLD'
+        ? [5, 150, 105]
+        : p.status === 'UNSOLD'
+        ? [217, 119, 6]
+        : [71, 85, 105];
+    doc.setFontSize(6.8);
+    doc.setTextColor(...statusColor);
+    doc.text(p.status, x + cardW - 3.5, y + 7.5, { align: 'right' });
+
+    // Player Name (truncated up to 2 lines cleanly)
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(15, 23, 42);
+    const nameLines = doc.splitTextToSize((p.name || '').toUpperCase(), textMaxW).slice(0, 2);
+    doc.text(nameLines, tx, y + 13);
+
+    const metaStartY = nameLines.length > 1 ? y + 21.5 : y + 18.5;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(51, 65, 85);
+    doc.text(`Role: ${p.role}`, tx, metaStartY);
+
+    if (p.village) {
+      const villageLines = doc.splitTextToSize(`Village: ${p.village}`, textMaxW).slice(0, 1);
+      doc.text(villageLines, tx, metaStartY + 4.2);
+    }
+
+    const basePts = p.basePrice ?? state.settings?.defaultReservePrice ?? 0;
+    const team = p.soldToTeamId ? teamById.get(p.soldToTeamId) : undefined;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.3);
+    if (p.status === 'SOLD' && team) {
+      doc.setTextColor(5, 150, 105);
+      const soldText = doc.splitTextToSize(
+        `${team.shortCode || team.name} • ${formatPoints(p.soldPrice || 0)} pts`,
+        textMaxW
+      ).slice(0, 1);
+      doc.text(soldText, tx, y + cardH - 3.5);
+    } else {
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Base: ${formatPoints(basePts)} pts`, tx, y + cardH - 3.5);
+    }
+
+    if (col === 1 || i === sorted.length - 1) {
+      cursorY += cardH + gapY;
+    }
+  }
+
+  return cursorY;
+}
+
 export function buildAuctionPdf(
   state: FullAuctionState,
   options: PdfGenerationOptions
@@ -368,6 +498,23 @@ export function buildAuctionPdf(
       { label: 'Penalty Cash', value: `Rs.${(state.summary?.totalCommitteeCash || 0).toLocaleString('en-IN')}` },
     ]);
     renderAuctionHistoryTable(doc, y, state);
+  } else if (type === 'players_with_photos') {
+    const photoMap = options.photoMap || new Map<number, string>();
+    fileName = `${slug}_players_with_photos_catalog.pdf`;
+    title = `${tournamentName} - Player Identification Catalog (with Photos)`;
+    let y = addDocumentHeader(
+      doc,
+      tournamentName,
+      'PLAYER IDENTIFICATION CATALOG (WITH PHOTOS)',
+      dateStr
+    );
+    y = addSummaryStrip(doc, y, [
+      { label: 'Total Players', value: String(players.length) },
+      { label: 'Photos Included', value: String(photoMap.size) },
+      { label: 'Available', value: String(availableCount) },
+      { label: 'Sold', value: String(soldCount) },
+    ]);
+    renderPlayersWithPhotosCatalog(doc, y, state, photoMap);
   } else if (type === 'players_list') {
     fileName = `${slug}_players_list.pdf`;
     title = `${tournamentName} - Player Pool List`;
@@ -419,29 +566,18 @@ export async function downloadOrShareAuctionPdf(
   options: PdfGenerationOptions,
   mode: 'download' | 'share'
 ): Promise<{ outcome: 'shared' | 'downloaded' | 'cancelled'; fileName: string }> {
-  const { doc, fileName, title } = buildAuctionPdf(state, options);
+  const resolvedOptions: PdfGenerationOptions =
+    options.type === 'players_with_photos' && !options.photoMap
+      ? {
+          ...options,
+          photoMap: await resolvePlayerPhotosAsJpegMap(state.players || [], {
+            size: 220,
+            quality: 0.8,
+          }),
+        }
+      : options;
 
-  if (mode === 'share') {
-    try {
-      const blob = doc.output('blob');
-      const pdfFile = new File([blob], fileName, { type: 'application/pdf' });
-      const nav: any = typeof navigator !== 'undefined' ? navigator : null;
-      if (nav && typeof nav.share === 'function' && (!nav.canShare || nav.canShare({ files: [pdfFile] }))) {
-        await nav.share({
-          title,
-          text: `${title} (${fileName})`,
-          files: [pdfFile],
-        });
-        return { outcome: 'shared', fileName };
-      }
-    } catch (err: any) {
-      if (err?.name === 'AbortError') {
-        return { outcome: 'cancelled', fileName };
-      }
-      // Fall through to standard PDF download if share sheet is unsupported
-    }
-  }
-
-  doc.save(fileName);
-  return { outcome: 'downloaded', fileName };
+  const { doc, fileName, title } = buildAuctionPdf(state, resolvedOptions);
+  const blob = doc.output('blob');
+  return shareOrDownloadBlob(blob, fileName, title, mode);
 }

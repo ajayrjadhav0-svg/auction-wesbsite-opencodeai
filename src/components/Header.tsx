@@ -1,9 +1,10 @@
 import React, { useState, Suspense, lazy } from 'react';
-import { Menu, Gavel, RefreshCw, Shield, Share2, Check, Settings, Printer } from 'lucide-react';
+import { Menu, Gavel, RefreshCw, Shield, Settings, Printer } from 'lucide-react';
 import { ActiveNav } from '../types';
 import { useAuction } from '../context/AuctionContext';
 import { formatINR } from '../utils/formatters';
 import { ViewModeSwitcher } from './ViewModeSwitcher';
+import { ShareCatalogMenu } from './ShareCatalogMenu';
 
 const AuctionExportModal = lazy(() =>
   import('./AuctionExportModal').then((m) => ({ default: m.AuctionExportModal }))
@@ -74,16 +75,18 @@ export const Header: React.FC<HeaderProps> = ({
         {/* View Mode: Mobile / Desktop / Auto */}
         <ViewModeSwitcher variant="compact" />
 
-        {/* Share Viewer Link Button */}
-        <button
-          id="btn-header-share-link"
-          onClick={handleCopyLink}
-          title="Copy Spectator Viewer Link to Share"
-          className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold border border-slate-200 transition-colors"
-        >
-          {copiedLink ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Share2 className="w-3.5 h-3.5 text-slate-500" />}
-          <span className="hidden md:inline">{copiedLink ? 'Copied' : 'Share Link'}</span>
-        </button>
+        {/* Share Viewer Link & Team Owner Player Catalog (PDF / PPT / CSV with Photos) */}
+        <div className="hidden sm:block">
+          <ShareCatalogMenu
+            state={state}
+            showNotification={showNotification}
+            buttonId="btn-header-share-link"
+            label="Share"
+            onCopyLink={handleCopyLink}
+            copiedLink={copiedLink}
+            onOpenExportModal={() => setIsExportModalOpen(true)}
+          />
+        </div>
 
         {/* Export/Print Auction Report */}
         <button

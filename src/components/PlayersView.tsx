@@ -9,7 +9,6 @@ import {
   Gavel,
   CheckCircle,
   Filter,
-  Download,
   Shield,
   Eye,
   Camera,
@@ -17,7 +16,6 @@ import {
   Sparkles,
   Crop,
   AlertTriangle,
-  Share2,
 } from 'lucide-react';
 import { useAuction } from '../context/AuctionContext';
 import { Player, PlayerRole, PlayerStatus, ActiveNav } from '../types';
@@ -30,7 +28,7 @@ import { PlayerAvatar } from './PlayerAvatar';
 import { EditPlayerModal } from './admin/EditPlayerModal';
 import { ImageCropModal } from './ImageCropModal';
 import { compressImageFile } from '../utils/imageUtils';
-import { downloadOrSharePlayersCsv } from '../utils/csvPlayers';
+import { ShareCatalogMenu } from './ShareCatalogMenu';
 import { PRESET_PLAYER_AVATARS, getDefaultAvatarForRole } from '../data/presetAvatars';
 
 const PLAYERS_PAGE_SIZE = 40;
@@ -87,7 +85,6 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
   const [formSoldToTeamId, setFormSoldToTeamId] = useState<string>('');
   const [formSoldPrice, setFormSoldPrice] = useState<number>(0);
   const [isCompressingModalPhoto, setIsCompressingModalPhoto] = useState(false);
-  const [busyCsvMode, setBusyCsvMode] = useState<'download' | 'share' | null>(null);
   const modalFileInputRef = useRef<HTMLInputElement>(null);
 
   const players = state?.players || [];
@@ -198,27 +195,6 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
     if (ok) setDeletingPlayer(null);
   };
 
-  const handlePlayersCsvWithPhotos = async (mode: 'download' | 'share') => {
-    setBusyCsvMode(mode);
-    try {
-      const res = await downloadOrSharePlayersCsv(state, mode, { includePhotos: true });
-      if (res.outcome === 'shared') {
-        showNotification('success', `Shared ${res.fileName} (with photos)!`);
-      } else if (res.outcome === 'downloaded') {
-        showNotification(
-          'success',
-          mode === 'share'
-            ? `Saved ${res.fileName} — attach it directly in WhatsApp, Email, or Drive!`
-            : `Downloaded ${res.fileName}!`
-        );
-      }
-    } catch (err: any) {
-      showNotification('error', 'Failed to export CSV: ' + (err?.message || 'Unknown error'));
-    } finally {
-      setBusyCsvMode(null);
-    }
-  };
-
   return (
     <div className="space-y-5 pb-12 max-w-7xl mx-auto">
       {/* Top Header & Actions */}
@@ -234,29 +210,13 @@ export const PlayersView: React.FC<PlayersViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            id="btn-players-export-csv-photos"
-            disabled={busyCsvMode !== null || players.length === 0}
-            onClick={() => void handlePlayersCsvWithPhotos('download')}
-            title="Download CSV of all player data including photos"
-            className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 border border-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
-          >
-            <Download className="w-4 h-4 text-slate-700" />
-            <span className="hidden sm:inline">Export CSV (Photos)</span>
-          </button>
-
-          <button
-            type="button"
-            id="btn-players-share-csv-photos"
-            disabled={busyCsvMode !== null || players.length === 0}
-            onClick={() => void handlePlayersCsvWithPhotos('share')}
-            title="Share CSV of all player data with photos"
-            className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-['Outfit'] font-bold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all"
-          >
-            <Share2 className="w-4 h-4" />
-            <span>Share CSV (Photos)</span>
-          </button>
+          <ShareCatalogMenu
+            state={state}
+            showNotification={showNotification}
+            buttonId="btn-players-share-catalog"
+            label="Share Players (PDF / PPT / CSV)"
+            buttonClassName="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-['Outfit'] font-bold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all"
+          />
 
           {role === 'admin' && (
             <button

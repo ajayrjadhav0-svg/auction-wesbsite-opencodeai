@@ -13,8 +13,6 @@ import {
   X,
   LogOut,
   RefreshCw,
-  Check,
-  Share2,
   Monitor,
   Smartphone,
   Sparkles,
@@ -23,6 +21,7 @@ import {
 import { ActiveNav } from '../../types';
 import { useAuction } from '../../context/AuctionContext';
 import { useViewMode, ViewPreference } from '../../context/ViewModeContext';
+import { ShareCatalogMenu } from '../ShareCatalogMenu';
 
 const AuctionExportModal = lazy(() =>
   import('../AuctionExportModal').then((m) => ({ default: m.AuctionExportModal }))
@@ -142,13 +141,16 @@ export const MobileShell: React.FC<MobileShellProps> = ({ activeNav, onSelectNav
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            onClick={handleCopyLink}
-            title="Copy spectator link"
-            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200"
-          >
-            {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Share2 className="w-4 h-4" />}
-          </button>
+          <ShareCatalogMenu
+            state={state}
+            showNotification={showNotification}
+            buttonId="mobile-btn-share-menu"
+            compactIconOnly
+            buttonClassName="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 border border-slate-200 flex items-center justify-center"
+            onCopyLink={handleCopyLink}
+            copiedLink={copied}
+            onOpenExportModal={() => setIsExportOpen(true)}
+          />
           <button
             onClick={() => refreshState()}
             title="Refresh"

@@ -830,6 +830,7 @@ apiRouter.post('/import/fetch-photo', async (req: Request, res: Response) => {
         `https://lh3.googleusercontent.com/d/${driveId}=w1000`,
         `https://drive.google.com/thumbnail?id=${driveId}&sz=w1000`,
         `https://drive.google.com/thumbnail?id=${driveId}&sz=w600`,
+        `https://drive.google.com/uc?export=view&id=${driveId}`,
         `https://drive.usercontent.google.com/download?id=${driveId}&export=download&confirm=t`,
         `https://drive.usercontent.google.com/download?id=${driveId}&export=view`,
         `https://drive.google.com/uc?export=download&confirm=t&id=${driveId}`,
@@ -849,7 +850,6 @@ apiRouter.post('/import/fetch-photo', async (req: Request, res: Response) => {
           'User-Agent':
             'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
           Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-          Referer: 'https://drive.google.com/',
         },
       });
       clearTimeout(timer);
