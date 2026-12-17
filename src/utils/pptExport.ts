@@ -53,8 +53,8 @@ export async function buildPlayersCatalogPpt(
   const teams = state.teams || [];
   const teamById = new Map(teams.map((t) => [t.id, t]));
   const photoMap = await resolvePlayerPhotosAsJpegMap(players, {
-    size: 240,
-    quality: 0.82,
+    size: 400,
+    quality: 0.84,
   });
 
   const pptx = new PptxGenJS();
@@ -167,9 +167,8 @@ export async function buildPlayersCatalogPpt(
     color: '94A3B8',
   });
 
-  // ── Slides 2..N: 6 Players per Slide (3 cols x 2 rows) ───────────────────
-  const CARDS_PER_SLIDE = 6;
-  const totalSlides = Math.max(1, Math.ceil(players.length / CARDS_PER_SLIDE));
+  // ── Slides 2..N+1: One Player per Slide ─────────────────────────────────
+  const totalSlides = Math.max(1, players.length);
 
   if (players.length === 0) {
     const emptySlide = pptx.addSlide();
@@ -186,213 +185,250 @@ export async function buildPlayersCatalogPpt(
     });
   }
 
-  for (let pageIdx = 0; pageIdx < Math.ceil(players.length / CARDS_PER_SLIDE); pageIdx++) {
+  players.forEach((p, idx) => {
     const slide = pptx.addSlide();
     slide.background = { color: 'F8FAFC' };
 
-    const startIdx = pageIdx * CARDS_PER_SLIDE;
-    const slice = players.slice(startIdx, startIdx + CARDS_PER_SLIDE);
-    const endNum = startIdx + slice.length;
+    const sr = p.srNo || idx + 1;
+    const stripColors = getStatusColors(p.status);
+    const basePts = p.basePrice ?? state.settings?.defaultReservePrice ?? 0;
+    const team = p.soldToTeamId ? teamById.get(p.soldToTeamId) : undefined;
 
     // Header bar
     slide.addShape('rect', {
       x: 0,
       y: 0,
       w: 10,
-      h: 0.52,
+      h: 0.56,
       fill: { color: '0F172A' },
     });
     slide.addShape('rect', {
       x: 0,
-      y: 0.52,
+      y: 0.56,
       w: 10,
-      h: 0.04,
+      h: 0.05,
       fill: { color: '4F46E5' },
     });
 
     slide.addText(`${tournamentName.toUpperCase()}  •  PLAYER IDENTIFICATION`, {
-      x: 0.35,
-      y: 0.1,
+      x: 0.4,
+      y: 0.11,
       w: 6.4,
-      h: 0.32,
+      h: 0.34,
       fontFace: 'Arial',
-      fontSize: 12,
+      fontSize: 13,
       bold: true,
       color: 'FFFFFF',
     });
 
-    slide.addText(
-      `Players ${startIdx + 1}–${endNum} of ${players.length}   |   Slide ${pageIdx + 2}/${totalSlides + 1}`,
-      {
-        x: 6.7,
-        y: 0.1,
-        w: 2.95,
-        h: 0.32,
-        fontFace: 'Arial',
-        fontSize: 9.5,
-        color: 'C7D2FE',
-        align: 'right',
-      }
-    );
+    slide.addText(`Player ${idx + 1} of ${players.length}   |   Slide ${idx + 2}/${totalSlides + 1}`, {
+      x: 6.8,
+      y: 0.11,
+      w: 2.8,
+      h: 0.34,
+      fontFace: 'Arial',
+      fontSize: 10,
+      color: 'C7D2FE',
+      align: 'right',
+    });
 
-    const marginX = 0.32;
-    const gapX = 0.18;
-    const gapY = 0.18;
-    const cardW = (10 - marginX * 2 - gapX * 2) / 3; // ~3.0"
-    const cardH = 2.24;
-    const topY = 0.72;
+    // Main Player Profile Card
+    slide.addShape('roundRect', {
+      x: 0.45,
+      y: 0.82,
+      w: 9.1,
+      h: 4.46,
+      rectRadius: 0.12,
+      fill: { color: 'FFFFFF' },
+      line: { color: 'CBD5E1', width: 1.25 },
+    });
 
-    slice.forEach((p, idx) => {
-      const col = idx % 3;
-      const row = Math.floor(idx / 3);
-      const cx = marginX + col * (cardW + gapX);
-      const cy = topY + row * (cardH + gapY);
-      const sr = p.srNo || startIdx + idx + 1;
+    // Large Photo Frame (left)
+    const photoX = 0.72;
+    const photoY = 1.08;
+    const photoSize = 3.55;
+    const jpegDataUri = photoMap.get(p.id);
 
-      // Card surface
-      slide.addShape('roundRect', {
-        x: cx,
-        y: cy,
-        w: cardW,
-        h: cardH,
-        rectRadius: 0.07,
-        fill: { color: 'FFFFFF' },
-        line: { color: 'CBD5E1', width: 1 },
+    slide.addShape('roundRect', {
+      x: photoX - 0.06,
+      y: photoY - 0.06,
+      w: photoSize + 0.12,
+      h: photoSize + 0.12,
+      rectRadius: 0.12,
+      fill: { color: 'F1F5F9' },
+      line: { color: 'E2E8F0', width: 1 },
+    });
+
+    if (jpegDataUri) {
+      slide.addImage({
+        data: jpegDataUri.replace(/^data:/, ''),
+        x: photoX,
+        y: photoY,
+        w: photoSize,
+        h: photoSize,
+        rounding: true,
       });
-
-      // Photo frame (left)
-      const photoX = cx + 0.12;
-      const photoY = cy + 0.14;
-      const photoSize = 1.18;
-      const jpegDataUri = photoMap.get(p.id);
-
-      if (jpegDataUri) {
-        slide.addImage({
-          data: jpegDataUri.replace(/^data:/, ''),
-          x: photoX,
-          y: photoY,
-          w: photoSize,
-          h: photoSize,
-          rounding: true,
-        });
-      } else {
-        slide.addShape('roundRect', {
-          x: photoX,
-          y: photoY,
-          w: photoSize,
-          h: photoSize,
-          rectRadius: 0.08,
-          fill: { color: 'EEF2FF' },
-          line: { color: 'C7D2FE', width: 1 },
-        });
-        slide.addText((p.name || 'P').trim().charAt(0).toUpperCase(), {
-          x: photoX,
-          y: photoY,
-          w: photoSize,
-          h: photoSize,
-          fontFace: 'Arial',
-          fontSize: 28,
-          bold: true,
-          color: '4F46E5',
-          align: 'center',
-          valign: 'middle',
-        });
-      }
-
-      // Details column (right of photo)
-      const dx = photoX + photoSize + 0.12;
-      const dw = cardW - (dx - cx) - 0.1;
-
-      slide.addText(`#${sr}  •  ${p.code}`, {
-        x: dx,
-        y: cy + 0.14,
-        w: dw,
-        h: 0.22,
+    } else {
+      slide.addShape('roundRect', {
+        x: photoX,
+        y: photoY,
+        w: photoSize,
+        h: photoSize,
+        rectRadius: 0.1,
+        fill: { color: 'EEF2FF' },
+        line: { color: 'C7D2FE', width: 1 },
+      });
+      slide.addText((p.name || 'P').trim().charAt(0).toUpperCase(), {
+        x: photoX,
+        y: photoY,
+        w: photoSize,
+        h: photoSize,
         fontFace: 'Arial',
-        fontSize: 9,
+        fontSize: 78,
         bold: true,
         color: '4F46E5',
+        align: 'center',
+        valign: 'middle',
       });
+    }
 
-      slide.addText(truncateText((p.name || '').toUpperCase(), 30), {
+    // Status pill under photo
+    slide.addShape('roundRect', {
+      x: photoX,
+      y: 4.74,
+      w: photoSize,
+      h: 0.36,
+      rectRadius: 0.08,
+      fill: { color: stripColors.fill },
+      line: { color: stripColors.text, width: 0.75 },
+    });
+    slide.addText(`STATUS: ${p.status}`, {
+      x: photoX,
+      y: 4.74,
+      w: photoSize,
+      h: 0.36,
+      fontFace: 'Arial',
+      fontSize: 11.5,
+      bold: true,
+      color: stripColors.text,
+      align: 'center',
+      valign: 'middle',
+    });
+
+    // Right Column: Player Details
+    const dx = 4.62;
+    const dw = 4.65;
+
+    // SR No & Code badge
+    slide.addShape('roundRect', {
+      x: dx,
+      y: 1.08,
+      w: 2.6,
+      h: 0.38,
+      rectRadius: 0.08,
+      fill: { color: 'EEF2FF' },
+      line: { color: 'C7D2FE', width: 1 },
+    });
+    slide.addText(`SR NO #${sr}   •   ${p.code}`, {
+      x: dx,
+      y: 1.08,
+      w: 2.6,
+      h: 0.38,
+      fontFace: 'Arial',
+      fontSize: 12,
+      bold: true,
+      color: '4F46E5',
+      align: 'center',
+      valign: 'middle',
+    });
+
+    // Player Name
+    slide.addText(truncateText((p.name || '').toUpperCase(), 42), {
+      x: dx,
+      y: 1.56,
+      w: dw,
+      h: 0.95,
+      fontFace: 'Arial',
+      fontSize: 26,
+      bold: true,
+      color: '0F172A',
+      valign: 'top',
+    });
+
+    // Info Grid (Role, Village, Base Price)
+    const detailRows: Array<{ label: string; value: string }> = [
+      { label: 'PLAYING ROLE', value: p.role || 'All-Rounder' },
+      { label: 'VILLAGE / HOMETOWN', value: p.village ? p.village : 'Not specified' },
+      { label: 'BASE RESERVE PRICE', value: `${formatPoints(basePts)} pts` },
+    ];
+
+    detailRows.forEach((row, rIdx) => {
+      const ry = 2.62 + rIdx * 0.58;
+      slide.addShape('roundRect', {
         x: dx,
-        y: cy + 0.36,
+        y: ry,
         w: dw,
-        h: 0.5,
-        fontFace: 'Arial',
-        fontSize: 12,
-        bold: true,
-        color: '0F172A',
-        valign: 'top',
+        h: 0.48,
+        rectRadius: 0.07,
+        fill: { color: 'F8FAFC' },
+        line: { color: 'E2E8F0', width: 0.8 },
       });
-
-      slide.addText(p.role || 'All-Rounder', {
-        x: dx,
-        y: cy + 0.88,
-        w: dw,
-        h: 0.24,
-        fontFace: 'Arial',
-        fontSize: 10,
-        bold: true,
-        color: '334155',
-      });
-
-      if (p.village) {
-        slide.addText(`Village: ${truncateText(p.village, 20)}`, {
-          x: dx,
-          y: cy + 1.12,
-          w: dw,
-          h: 0.24,
-          fontFace: 'Arial',
-          fontSize: 9,
-          color: '64748B',
-        });
-      }
-
-      // Bottom metadata strip
-      const stripY = cy + cardH - 0.44;
-      const stripColors = getStatusColors(p.status);
-      slide.addShape('rect', {
-        x: cx + 0.04,
-        y: stripY,
-        w: cardW - 0.08,
+      slide.addText(row.label, {
+        x: dx + 0.16,
+        y: ry + 0.05,
+        w: 1.85,
         h: 0.38,
-        fill: { color: stripColors.fill },
-      });
-
-      const basePts = p.basePrice ?? state.settings?.defaultReservePrice ?? 0;
-      const team = p.soldToTeamId ? teamById.get(p.soldToTeamId) : undefined;
-      const footerLeft =
-        p.status === 'SOLD' && team
-          ? `${team.shortCode || truncateText(team.name, 14)} • ${formatPoints(p.soldPrice || 0)} pts`
-          : `Base: ${formatPoints(basePts)} pts`;
-
-      slide.addText(footerLeft, {
-        x: cx + 0.14,
-        y: stripY + 0.05,
-        w: cardW - 1.1,
-        h: 0.28,
         fontFace: 'Arial',
         fontSize: 9.5,
         bold: true,
-        color: stripColors.text,
+        color: '64748B',
         valign: 'middle',
       });
-
-      slide.addText(p.status, {
-        x: cx + cardW - 0.96,
-        y: stripY + 0.05,
-        w: 0.84,
-        h: 0.28,
+      slide.addText(truncateText(row.value, 28), {
+        x: dx + 2.02,
+        y: ry + 0.05,
+        w: dw - 2.16,
+        h: 0.38,
         fontFace: 'Arial',
-        fontSize: 8.5,
+        fontSize: 13,
         bold: true,
-        color: stripColors.text,
+        color: '0F172A',
         align: 'right',
         valign: 'middle',
       });
     });
-  }
+
+    // Auction Result / Team Strip at bottom-right
+    const auctionBoxY = 4.42;
+    const auctionLabel =
+      p.status === 'SOLD' && team
+        ? `SOLD TO: ${team.name.toUpperCase()} (${team.shortCode})   •   ${formatPoints(p.soldPrice || 0)} pts`
+        : p.status === 'UNSOLD'
+        ? 'UNSOLD IN INITIAL ROUND — ELIGIBLE FOR RE-AUCTION'
+        : `AVAILABLE IN POOL   •   MIN BID ${formatPoints(basePts)} pts`;
+
+    slide.addShape('roundRect', {
+      x: dx,
+      y: auctionBoxY,
+      w: dw,
+      h: 0.68,
+      rectRadius: 0.08,
+      fill: { color: stripColors.fill },
+      line: { color: stripColors.text, width: 1 },
+    });
+    slide.addText(auctionLabel, {
+      x: dx + 0.14,
+      y: auctionBoxY,
+      w: dw - 0.28,
+      h: 0.68,
+      fontFace: 'Arial',
+      fontSize: 12,
+      bold: true,
+      color: stripColors.text,
+      align: 'center',
+      valign: 'middle',
+    });
+  });
 
   return { pptx, fileName, title };
 }

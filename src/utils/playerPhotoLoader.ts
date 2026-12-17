@@ -1,4 +1,5 @@
 import { Player } from '../types';
+import { extractGoogleDriveFileId, normalizePhotoValue } from './photoUtils';
 
 export function safeExportSlug(str: string): string {
   return (
@@ -102,7 +103,28 @@ function rasterizeSourceToSquareJpeg(
   });
 }
 
+async function fetchSameOriginImageAsJpeg(
+  url: string,
+  targetSize: number,
+  quality: number
+): Promise<string | null> {
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const objUrl = URL.createObjectURL(blob);
+    try {
+      return await rasterizeSourceToSquareJpeg(objUrl, targetSize, quality, false);
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  } catch {
+    return null;
+  }
+}
+
 async function resolveSinglePlayerPhoto(
+  playerId: number,
   rawUrl: string,
   targetSize: number,
   quality: number,
@@ -117,28 +139,31 @@ async function resolveSinglePlayerPhoto(
 
   // Same-origin API endpoint (e.g. /api/players/1/photo?v=...)
   if (src.startsWith('/')) {
-    try {
-      const res = await fetch(src);
-      if (res.ok) {
-        const blob = await res.blob();
-        const objUrl = URL.createObjectURL(blob);
-        try {
-          return await rasterizeSourceToSquareJpeg(objUrl, targetSize, quality, false);
-        } finally {
-          URL.revokeObjectURL(objUrl);
-        }
-      }
-    } catch {
-      return null;
-    }
-    return null;
+    return fetchSameOriginImageAsJpeg(src, targetSize, quality);
   }
 
   if (/^https?:\/\//i.test(src)) {
-    const direct = await rasterizeSourceToSquareJpeg(src, targetSize, quality, true);
-    if (direct) return direct;
+    // 1. Prefer same-origin GET /api/players/:id/photo (works without admin token and proxies Google Drive links)
+    const viaPlayerEndpoint = await fetchSameOriginImageAsJpeg(
+      `/api/players/${playerId}/photo`,
+      targetSize,
+      quality
+    );
+    if (viaPlayerEndpoint) return viaPlayerEndpoint;
 
-    // Fallback via server proxy for Google Drive / non-CORS URLs
+    // 2. Try CORS-enabled browser fetch (lh3.googleusercontent.com or normalized URL)
+    const driveId = extractGoogleDriveFileId(src);
+    const normalized = normalizePhotoValue(src).photoUrl || src;
+    const corsCandidates = driveId
+      ? [`https://lh3.googleusercontent.com/d/${driveId}=w600`, normalized]
+      : [normalized];
+
+    for (const candidate of corsCandidates) {
+      const direct = await rasterizeSourceToSquareJpeg(candidate, targetSize, quality, true);
+      if (direct) return direct;
+    }
+
+    // 3. Fallback via POST /api/import/fetch-photo when running with an active admin session
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (adminToken) headers['Authorization'] = `Bearer ${adminToken}`;
@@ -189,7 +214,7 @@ export async function resolvePlayerPhotosAsJpegMap(
     await Promise.all(
       batch.map(async (p) => {
         const raw = (p.photoUrl || p.photo || '').trim();
-        const jpeg = await resolveSinglePlayerPhoto(raw, targetSize, quality, adminToken);
+        const jpeg = await resolveSinglePlayerPhoto(p.id, raw, targetSize, quality, adminToken);
         if (jpeg) {
           result.set(p.id, jpeg);
         }

@@ -235,15 +235,198 @@ function sendDataUriImage(req: Request, res: Response, cacheKey: string, dataUri
   res.send(entry.buf);
 }
 
-// GET a player's stored photo (kept out of /api/state to keep polling tiny)
-apiRouter.get('/players/:id/photo', (req: Request, res: Response) => {
+function isSafeExternalPhotoUrl(rawUrl: string): URL | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '0.0.0.0' ||
+      host === '::1' ||
+      host === '[::1]' ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function getDriveIdFromUrl(url: string): string | null {
+  if (!/(drive\.google\.com|docs\.google\.com|drive\.usercontent\.google\.com|lh3\.googleusercontent\.com)/i.test(url)) {
+    return null;
+  }
+  const patterns = [
+    /[?&]id=([a-zA-Z0-9_-]{10,})/i,
+    /\/file\/d\/([a-zA-Z0-9_-]{10,})/i,
+    /\/d\/([a-zA-Z0-9_-]{10,})/i,
+  ];
+  for (const re of patterns) {
+    const m = url.match(re);
+    if (m && m[1]) return m[1];
+  }
+  return null;
+}
+
+function sniffImageMime(buf: Buffer): string | null {
+  if (buf.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
+  // GIF: GIF87a / GIF89a
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return 'image/gif';
+  // WebP: RIFF....WEBP
+  if (
+    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+async function fetchExternalPhotoData(
+  rawUrl: string
+): Promise<
+  | { ok: true; mime: string; buf: Buffer; dataUri: string }
+  | { ok: false; status: number; privateDrive: boolean; message: string }
+> {
+  const parsed = isSafeExternalPhotoUrl(rawUrl);
+  if (!parsed) {
+    return { ok: false, status: 400, privateDrive: false, message: 'Invalid or unsupported photo URL.' };
+  }
+
+  const driveId = getDriveIdFromUrl(rawUrl);
+  const candidates = driveId
+    ? [
+        `https://lh3.googleusercontent.com/d/${driveId}=w1000`,
+        `https://drive.google.com/thumbnail?id=${driveId}&sz=w1000`,
+        `https://drive.google.com/thumbnail?id=${driveId}&sz=w600`,
+        `https://drive.google.com/uc?export=view&id=${driveId}`,
+        `https://drive.usercontent.google.com/download?id=${driveId}&export=download&confirm=t`,
+        `https://drive.usercontent.google.com/download?id=${driveId}&export=view`,
+        `https://drive.google.com/uc?export=download&confirm=t&id=${driveId}`,
+        `https://lh3.googleusercontent.com/d/${driveId}=w600`,
+      ]
+    : [parsed.toString()];
+
+  let sawPrivateDriveHtml = false;
+  for (const candidateUrl of candidates) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 15000);
+      const upstream = await fetch(candidateUrl, {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+        },
+      });
+      clearTimeout(timer);
+
+      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
+      const isDirectImageType =
+        contentType.startsWith('image/') &&
+        !contentType.includes('heic') &&
+        !contentType.includes('heif');
+      const isOctetStream =
+        contentType.includes('octet-stream') || contentType === '';
+
+      if (upstream.ok && (isDirectImageType || isOctetStream)) {
+        const buf = Buffer.from(await upstream.arrayBuffer());
+        if (buf.byteLength > 0 && buf.byteLength <= 10 * 1024 * 1024) {
+          const sniffed = sniffImageMime(buf);
+          const mime = isDirectImageType ? contentType.split(';')[0].trim() : sniffed;
+          if (mime) {
+            const dataUri = `data:${mime};base64,${buf.toString('base64')}`;
+            return { ok: true, mime, buf, dataUri };
+          }
+        }
+      } else if (driveId && contentType.includes('text/html')) {
+        const finalUrl = String(upstream.url || '').toLowerCase();
+        if (finalUrl.includes('accounts.google.com') || upstream.status === 401 || upstream.status === 403) {
+          sawPrivateDriveHtml = true;
+        } else {
+          const htmlSample = (await upstream.text().catch(() => '')).slice(0, 4000);
+          if (/ServiceLogin|accounts\.google\.com|Request access|You need access/i.test(htmlSample)) {
+            sawPrivateDriveHtml = true;
+          }
+        }
+      }
+    } catch {
+      // Try next candidate URL
+    }
+  }
+
+  if (sawPrivateDriveHtml) {
+    return {
+      ok: false,
+      status: 422,
+      privateDrive: true,
+      message: 'Google Drive file is private — set sharing to "Anyone with the link".',
+    };
+  }
+
+  return {
+    ok: false,
+    status: 422,
+    privateDrive: false,
+    message: 'Could not download an image from this link.',
+  };
+}
+
+// GET a player's stored photo (kept out of /api/state to keep polling tiny; also proxies external/Drive links)
+apiRouter.get('/players/:id/photo', async (req: Request, res: Response) => {
   const player = db.getState().players.find((p: any) => String(p.id) === String(req.params.id));
   const candidates = player
-    ? [player.photo, player.photoUrl].filter((v: any) => typeof v === 'string')
+    ? [player.photo, player.photoUrl].filter((v: any) => typeof v === 'string' && v.trim().length > 0)
     : [];
+
   for (const candidate of candidates) {
-    if ((candidate as string).startsWith(DATA_IMAGE_PREFIX)) {
-      return sendDataUriImage(req, res, `player:${player.id}`, candidate as string);
+    const src = (candidate as string).trim();
+    if (src.startsWith(DATA_IMAGE_PREFIX)) {
+      return sendDataUriImage(req, res, `player:${player.id}`, src);
+    }
+    if (/^https?:\/\//i.test(src)) {
+      const cacheKey = `player-ext:${player.id}`;
+      const cached = decodedImageCache.get(cacheKey);
+      if (cached && cached.source === src) {
+        res.set('ETag', cached.etag);
+        res.set('Cache-Control', 'public, max-age=3600');
+        if (String(req.headers['if-none-match'] || '').includes(cached.etag)) {
+          return res.status(304).end();
+        }
+        res.type(cached.mime);
+        return res.send(cached.buf);
+      }
+
+      const fetched = await fetchExternalPhotoData(src);
+      if (fetched.ok) {
+        const etag = `"img-${crypto.createHash('sha1').update(fetched.buf).digest('hex').slice(0, 16)}"`;
+        if (decodedImageCache.size > 500) decodedImageCache.clear();
+        decodedImageCache.set(cacheKey, {
+          source: src,
+          etag,
+          mime: fetched.mime,
+          buf: fetched.buf,
+        });
+        res.set('ETag', etag);
+        res.set('Cache-Control', 'public, max-age=3600');
+        res.type(fetched.mime);
+        return res.send(fetched.buf);
+      }
     }
   }
   res.status(404).json({ error: 'No stored image for this player' });
@@ -756,149 +939,17 @@ apiRouter.post('/import/players', (req: Request, res: Response) => {
   res.json({ ...result, state: db.getState() });
 });
 
-function isSafeExternalPhotoUrl(rawUrl: string): URL | null {
-  try {
-    const parsed = new URL(rawUrl.trim());
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    const host = parsed.hostname.toLowerCase();
-    if (
-      host === 'localhost' ||
-      host === '0.0.0.0' ||
-      host === '::1' ||
-      host === '[::1]' ||
-      host.endsWith('.local') ||
-      host.endsWith('.internal') ||
-      /^127\./.test(host) ||
-      /^10\./.test(host) ||
-      /^192\.168\./.test(host) ||
-      /^169\.254\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
-    ) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
-}
-
-function getDriveIdFromUrl(url: string): string | null {
-  if (!/(drive\.google\.com|docs\.google\.com|drive\.usercontent\.google\.com|lh3\.googleusercontent\.com)/i.test(url)) {
-    return null;
-  }
-  const patterns = [
-    /[?&]id=([a-zA-Z0-9_-]{10,})/i,
-    /\/file\/d\/([a-zA-Z0-9_-]{10,})/i,
-    /\/d\/([a-zA-Z0-9_-]{10,})/i,
-  ];
-  for (const re of patterns) {
-    const m = url.match(re);
-    if (m && m[1]) return m[1];
-  }
-  return null;
-}
-
-function sniffImageMime(buf: Buffer): string | null {
-  if (buf.length < 12) return null;
-  // JPEG: FF D8 FF
-  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'image/jpeg';
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
-  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'image/png';
-  // GIF: GIF87a / GIF89a
-  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return 'image/gif';
-  // WebP: RIFF....WEBP
-  if (
-    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
-    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
-  ) {
-    return 'image/webp';
-  }
-  return null;
-}
-
 // Fetch an external / Google Drive player photo link server-side (bypasses CORS) and return a base64 data URI
 apiRouter.post('/import/fetch-photo', async (req: Request, res: Response) => {
   const rawUrl = String(req.body?.url || '').trim();
-  const parsed = isSafeExternalPhotoUrl(rawUrl);
-  if (!parsed) {
-    return res.status(400).json({ ok: false, message: 'Invalid or unsupported photo URL.' });
+  const result = await fetchExternalPhotoData(rawUrl);
+  if ('dataUri' in result) {
+    return res.json({ ok: true, dataUri: result.dataUri });
   }
-
-  const driveId = getDriveIdFromUrl(rawUrl);
-  const candidates = driveId
-    ? [
-        `https://lh3.googleusercontent.com/d/${driveId}=w1000`,
-        `https://drive.google.com/thumbnail?id=${driveId}&sz=w1000`,
-        `https://drive.google.com/thumbnail?id=${driveId}&sz=w600`,
-        `https://drive.google.com/uc?export=view&id=${driveId}`,
-        `https://drive.usercontent.google.com/download?id=${driveId}&export=download&confirm=t`,
-        `https://drive.usercontent.google.com/download?id=${driveId}&export=view`,
-        `https://drive.google.com/uc?export=download&confirm=t&id=${driveId}`,
-        `https://lh3.googleusercontent.com/d/${driveId}=w600`,
-      ]
-    : [parsed.toString()];
-
-  let sawPrivateDriveHtml = false;
-  for (const candidateUrl of candidates) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 15000);
-      const upstream = await fetch(candidateUrl, {
-        signal: controller.signal,
-        redirect: 'follow',
-        headers: {
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-        },
-      });
-      clearTimeout(timer);
-
-      const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
-      const isDirectImageType =
-        contentType.startsWith('image/') &&
-        !contentType.includes('heic') &&
-        !contentType.includes('heif');
-      const isOctetStream =
-        contentType.includes('octet-stream') || contentType === '';
-
-      if (upstream.ok && (isDirectImageType || isOctetStream)) {
-        const buf = Buffer.from(await upstream.arrayBuffer());
-        if (buf.byteLength > 0 && buf.byteLength <= 10 * 1024 * 1024) {
-          const sniffed = sniffImageMime(buf);
-          const mime = isDirectImageType ? contentType.split(';')[0].trim() : sniffed;
-          if (mime) {
-            const b64 = buf.toString('base64');
-            return res.json({ ok: true, dataUri: `data:${mime};base64,${b64}` });
-          }
-        }
-      } else if (driveId && contentType.includes('text/html')) {
-        const finalUrl = String(upstream.url || '').toLowerCase();
-        if (finalUrl.includes('accounts.google.com') || upstream.status === 401 || upstream.status === 403) {
-          sawPrivateDriveHtml = true;
-        } else {
-          const htmlSample = (await upstream.text().catch(() => '')).slice(0, 4000);
-          if (/ServiceLogin|accounts\.google\.com|Request access|You need access/i.test(htmlSample)) {
-            sawPrivateDriveHtml = true;
-          }
-        }
-      }
-    } catch {
-      // Try next candidate URL
-    }
-  }
-
-  if (sawPrivateDriveHtml) {
-    return res.status(422).json({
-      ok: false,
-      reason: 'private',
-      message: 'Google Drive file is private — set sharing to "Anyone with the link".',
-    });
-  }
-
-  return res.status(422).json({
+  return res.status(result.status).json({
     ok: false,
-    message: 'Could not download an image from this link.',
+    ...(result.privateDrive ? { reason: 'private' } : {}),
+    message: result.message,
   });
 });
 

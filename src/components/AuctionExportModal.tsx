@@ -482,7 +482,7 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        Printable visual cards with player photos, roles, villages &amp; prices.
+                        Printable visual cards (20 players per page) with photos, roles, villages &amp; prices.
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -522,7 +522,7 @@ export const AuctionExportModal: React.FC<AuctionExportModalProps> = ({
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        PowerPoint slides (6 player cards per slide) with embedded photos for owners.
+                        PowerPoint slides (1 player per slide) with large embedded photos for owners.
                       </p>
                     </div>
                     <div className="flex items-center gap-2">

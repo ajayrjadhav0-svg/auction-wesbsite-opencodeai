@@ -305,7 +305,8 @@ function renderPlayersWithPhotosCatalog(
   doc: jsPDF,
   startY: number,
   state: FullAuctionState,
-  photoMap: Map<number, string>
+  photoMap: Map<number, string>,
+  tournamentName: string
 ): number {
   const teamById = new Map(state.teams.map((t) => [t.id, t]));
   const sorted = [...(state.players || [])].sort((a, b) => (a.srNo || a.id) - (b.srNo || b.id));
@@ -318,117 +319,135 @@ function renderPlayersWithPhotosCatalog(
     return startY + 14;
   }
 
+  const PLAYERS_PER_PAGE = 20; // 2 columns x 10 rows
+  const pageWidth = doc.internal.pageSize.getWidth();
   const pageHeight = doc.internal.pageSize.getHeight();
-  const marginX = 12;
-  const gapX = 6;
-  const cardW = (doc.internal.pageSize.getWidth() - marginX * 2 - gapX) / 2; // ~90mm
-  const cardH = 36;
-  const gapY = 4;
-  const bottomLimit = pageHeight - 16;
+  const marginX = 10;
+  const gapX = 4;
+  const cardW = (pageWidth - marginX * 2 - gapX) / 2; // 93mm on A4
+  const bottomLimit = pageHeight - 14;
 
-  let cursorY = startY;
+  let lastCursorY = startY;
 
-  for (let i = 0; i < sorted.length; i++) {
-    const col = i % 2;
-    if (col === 0 && cursorY + cardH > bottomLimit) {
+  for (let pageStart = 0; pageStart < sorted.length; pageStart += PLAYERS_PER_PAGE) {
+    const isFirstPage = pageStart === 0;
+    let pageTopY = startY;
+    if (!isFirstPage) {
       doc.addPage();
-      cursorY = 16;
-    }
-
-    const p = sorted[i];
-    const x = marginX + col * (cardW + gapX);
-    const y = cursorY;
-
-    // Card frame
-    doc.setFillColor(255, 255, 255);
-    doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(x, y, cardW, cardH, 2.5, 2.5, 'FD');
-
-    // Photo box (28x28mm)
-    const photoX = x + 3.5;
-    const photoY = y + 4;
-    const photoSize = 28;
-    const jpeg = photoMap.get(p.id);
-    if (jpeg) {
-      try {
-        doc.addImage(jpeg, 'JPEG', photoX, photoY, photoSize, photoSize);
-      } catch {
-        // Fallback initials box if addImage fails
-        doc.setFillColor(238, 242, 255);
-        doc.roundedRect(photoX, photoY, photoSize, photoSize, 2, 2, 'F');
-      }
-    } else {
-      doc.setFillColor(238, 242, 255);
-      doc.setDrawColor(199, 210, 254);
-      doc.roundedRect(photoX, photoY, photoSize, photoSize, 2, 2, 'FD');
-      const initial = (p.name || 'P').trim().charAt(0).toUpperCase();
+      doc.setFillColor(15, 23, 42);
+      doc.rect(0, 0, pageWidth, 12, 'F');
+      doc.setFillColor(79, 70, 229);
+      doc.rect(0, 12, pageWidth, 1, 'F');
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(15);
+      doc.setFontSize(8.5);
+      doc.setTextColor(255, 255, 255);
+      doc.text(`${(tournamentName || 'CRICKET AUCTION').toUpperCase()}  •  PLAYER IDENTIFICATION`, 10, 8);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.5);
+      doc.setTextColor(199, 210, 254);
+      const endNum = Math.min(pageStart + PLAYERS_PER_PAGE, sorted.length);
+      doc.text(`Players ${pageStart + 1}–${endNum} of ${sorted.length}`, pageWidth - 10, 8, { align: 'right' });
+      pageTopY = 16;
+    }
+
+    const pageSlice = sorted.slice(pageStart, pageStart + PLAYERS_PER_PAGE);
+    const gapY = 2;
+    const rowsOnPage = 10;
+    const availableH = bottomLimit - pageTopY;
+    const cardH = Math.min(24.2, (availableH - gapY * (rowsOnPage - 1)) / rowsOnPage);
+    const photoSize = Math.max(15.5, cardH - 3.6);
+
+    pageSlice.forEach((p, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const x = marginX + col * (cardW + gapX);
+      const y = pageTopY + row * (cardH + gapY);
+
+      // Card frame
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(x, y, cardW, cardH, 2, 2, 'FD');
+
+      // Square Photo on left
+      const photoX = x + 1.8;
+      const photoY = y + (cardH - photoSize) / 2;
+      const jpeg = photoMap.get(p.id);
+      if (jpeg) {
+        try {
+          doc.addImage(jpeg, 'JPEG', photoX, photoY, photoSize, photoSize);
+        } catch {
+          doc.setFillColor(238, 242, 255);
+          doc.roundedRect(photoX, photoY, photoSize, photoSize, 1.5, 1.5, 'F');
+        }
+      } else {
+        doc.setFillColor(238, 242, 255);
+        doc.setDrawColor(199, 210, 254);
+        doc.roundedRect(photoX, photoY, photoSize, photoSize, 1.5, 1.5, 'FD');
+        const initial = (p.name || 'P').trim().charAt(0).toUpperCase();
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(11);
+        doc.setTextColor(79, 70, 229);
+        doc.text(initial, photoX + photoSize / 2, photoY + photoSize / 2 + 1.5, { align: 'center' });
+      }
+
+      // Details column
+      const tx = photoX + photoSize + 2.8;
+      const textMaxW = x + cardW - tx - 2;
+      const sr = p.srNo || pageStart + idx + 1;
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.6);
       doc.setTextColor(79, 70, 229);
-      doc.text(initial, photoX + photoSize / 2, photoY + photoSize / 2 + 2, { align: 'center' });
-    }
+      doc.text(`#${sr}  •  ${p.code}`, tx, y + 4.8);
 
-    // Details column
-    const tx = x + 35;
-    const textMaxW = cardW - 38;
-    const sr = p.srNo || i + 1;
+      const statusColor: [number, number, number] =
+        p.status === 'SOLD'
+          ? [5, 150, 105]
+          : p.status === 'UNSOLD'
+          ? [217, 119, 6]
+          : [71, 85, 105];
+      doc.setFontSize(6.2);
+      doc.setTextColor(...statusColor);
+      doc.text(p.status, x + cardW - 2, y + 4.8, { align: 'right' });
 
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.5);
-    doc.setTextColor(79, 70, 229);
-    doc.text(`#${sr}  •  ${p.code}`, tx, y + 7.5);
+      // Player Name (1 crisp line)
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.2);
+      doc.setTextColor(15, 23, 42);
+      const nameLine = doc.splitTextToSize((p.name || '').toUpperCase(), textMaxW)[0] || '';
+      doc.text(nameLine, tx, y + 9.4);
 
-    // Status label on top-right
-    const statusColor: [number, number, number] =
-      p.status === 'SOLD'
-        ? [5, 150, 105]
-        : p.status === 'UNSOLD'
-        ? [217, 119, 6]
-        : [71, 85, 105];
-    doc.setFontSize(6.8);
-    doc.setTextColor(...statusColor);
-    doc.text(p.status, x + cardW - 3.5, y + 7.5, { align: 'right' });
+      // Role + Village
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.8);
+      doc.setTextColor(51, 65, 85);
+      const metaText = p.village ? `${p.role}  •  ${p.village}` : p.role;
+      const metaLine = doc.splitTextToSize(metaText, textMaxW)[0] || '';
+      doc.text(metaLine, tx, y + 13.7);
 
-    // Player Name (truncated up to 2 lines cleanly)
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9.5);
-    doc.setTextColor(15, 23, 42);
-    const nameLines = doc.splitTextToSize((p.name || '').toUpperCase(), textMaxW).slice(0, 2);
-    doc.text(nameLines, tx, y + 13);
+      // Base / Sold Price + Team
+      const basePts = p.basePrice ?? state.settings?.defaultReservePrice ?? 0;
+      const team = p.soldToTeamId ? teamById.get(p.soldToTeamId) : undefined;
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(6.8);
+      if (p.status === 'SOLD' && team) {
+        doc.setTextColor(5, 150, 105);
+        const soldLine =
+          doc.splitTextToSize(
+            `Sold: ${team.shortCode || team.name} (${formatPoints(p.soldPrice || 0)} pts)`,
+            textMaxW
+          )[0] || '';
+        doc.text(soldLine, tx, y + cardH - 2.4);
+      } else {
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Base: ${formatPoints(basePts)} pts`, tx, y + cardH - 2.4);
+      }
 
-    const metaStartY = nameLines.length > 1 ? y + 21.5 : y + 18.5;
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7.5);
-    doc.setTextColor(51, 65, 85);
-    doc.text(`Role: ${p.role}`, tx, metaStartY);
-
-    if (p.village) {
-      const villageLines = doc.splitTextToSize(`Village: ${p.village}`, textMaxW).slice(0, 1);
-      doc.text(villageLines, tx, metaStartY + 4.2);
-    }
-
-    const basePts = p.basePrice ?? state.settings?.defaultReservePrice ?? 0;
-    const team = p.soldToTeamId ? teamById.get(p.soldToTeamId) : undefined;
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.3);
-    if (p.status === 'SOLD' && team) {
-      doc.setTextColor(5, 150, 105);
-      const soldText = doc.splitTextToSize(
-        `${team.shortCode || team.name} • ${formatPoints(p.soldPrice || 0)} pts`,
-        textMaxW
-      ).slice(0, 1);
-      doc.text(soldText, tx, y + cardH - 3.5);
-    } else {
-      doc.setTextColor(100, 116, 139);
-      doc.text(`Base: ${formatPoints(basePts)} pts`, tx, y + cardH - 3.5);
-    }
-
-    if (col === 1 || i === sorted.length - 1) {
-      cursorY += cardH + gapY;
-    }
+      lastCursorY = y + cardH;
+    });
   }
 
-  return cursorY;
+  return lastCursorY;
 }
 
 export function buildAuctionPdf(
@@ -514,7 +533,7 @@ export function buildAuctionPdf(
       { label: 'Available', value: String(availableCount) },
       { label: 'Sold', value: String(soldCount) },
     ]);
-    renderPlayersWithPhotosCatalog(doc, y, state, photoMap);
+    renderPlayersWithPhotosCatalog(doc, y, state, photoMap, tournamentName);
   } else if (type === 'players_list') {
     fileName = `${slug}_players_list.pdf`;
     title = `${tournamentName} - Player Pool List`;
